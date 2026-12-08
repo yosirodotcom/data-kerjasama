@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+from typing import Any, Sequence
+
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
 from data_kerjasama.google_auth import get_credentials
+
+_SHEETS_EPOCH = date(1899, 12, 30)
+
+
+def _serial_to_iso_date(value: Any) -> str | None:
+    """Convert a Google Sheets serial date number to ISO YYYY-MM-DD."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (_SHEETS_EPOCH + timedelta(days=int(value))).isoformat()
+    return None
 
 
 class SheetsClient:
@@ -28,22 +40,27 @@ class SheetsClient:
         return sheets[0]["properties"]["title"]
 
     def read_table(
-        self, spreadsheet_id: str, sheet_name: str | None = None
+        self,
+        spreadsheet_id: str,
+        sheet_name: str | None = None,
+        date_columns: Sequence[str] = (),
     ) -> tuple[list[str], list[list[str]]]:
         """Read header row and normalized string rows from a worksheet."""
         title = sheet_name or self.get_first_sheet_title(spreadsheet_id)
         escaped = title.replace("'", "''")
-        result = (
+        range_ref = f"'{escaped}'"
+
+        formatted = (
             self._service.spreadsheets()
             .values()
             .get(
                 spreadsheetId=spreadsheet_id,
-                range=f"'{escaped}'",
+                range=range_ref,
                 valueRenderOption="FORMATTED_VALUE",
             )
             .execute()
         )
-        values: list[list[str]] = result.get("values", [])
+        values: list[list[Any]] = formatted.get("values", [])
         if not values:
             return [], []
 
@@ -53,10 +70,40 @@ class SheetsClient:
         if not raw_headers:
             return [], []
 
+        date_col_set = set(date_columns)
+        date_col_indices = [
+            idx for idx, col in enumerate(raw_headers) if col in date_col_set
+        ]
+
+        unformatted_values: list[list[Any]] = []
+        if date_col_indices:
+            unformatted = (
+                self._service.spreadsheets()
+                .values()
+                .get(
+                    spreadsheetId=spreadsheet_id,
+                    range=range_ref,
+                    valueRenderOption="UNFORMATTED_VALUE",
+                    dateTimeRenderOption="SERIAL_NUMBER",
+                )
+                .execute()
+            )
+            unformatted_values = unformatted.get("values", [])
+
         width = len(raw_headers)
         rows: list[list[str]] = []
-        for raw_row in values[1:]:
+        for row_idx, raw_row in enumerate(values[1:], start=1):
             padded = [str(raw_row[i]) if i < len(raw_row) else "" for i in range(width)]
-            if any(cell != "" for cell in padded):
-                rows.append(padded)
+            if not any(cell != "" for cell in padded):
+                continue
+
+            if date_col_indices and row_idx < len(unformatted_values):
+                raw_unfmt = unformatted_values[row_idx]
+                for col_idx in date_col_indices:
+                    if col_idx < len(raw_unfmt):
+                        iso = _serial_to_iso_date(raw_unfmt[col_idx])
+                        if iso is not None:
+                            padded[col_idx] = iso
+
+            rows.append(padded)
         return raw_headers, rows

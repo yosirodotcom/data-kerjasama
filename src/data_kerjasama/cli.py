@@ -35,6 +35,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     pull_parser.add_argument("--folder-id", help="Drive folder ID containing tables.")
     pull_parser.add_argument("--output-dir", help="Local directory for TSV output.")
+    pull_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-download all tables even if modifiedTime has not changed.",
+    )
     return parser
 
 
@@ -64,12 +69,16 @@ def main(argv: Sequence[str] | None = None) -> None:
             print(f"{name:<40} {mime:<42} {file_id:<35} {link}")
     elif args.command == "sheets" and args.sheets_command == "pull":
         out_dir = Path(args.output_dir) if args.output_dir else None
-        results = pull_all_tables(folder_id=args.folder_id, data_dir=out_dir)
-        print(f"{'TABLE':<25} {'ROWS':>6}  SCHEMA CHECK")
-        print("-" * 80)
+        results = pull_all_tables(
+            folder_id=args.folder_id,
+            data_dir=out_dir,
+            force=args.force,
+        )
+        print(f"{'TABLE':<25} {'STATUS':<14} {'ROWS':>6}  SCHEMA CHECK")
+        print("-" * 90)
         for item in results:
-            if item["status"] != "OK":
-                check = item["status"]
+            if item["status"] == "MISSING_SHEET":
+                check = "MISSING_SHEET"
             elif not item["missing_cols"] and not item["extra_cols"]:
                 check = "OK"
             else:
@@ -79,7 +88,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 if item["extra_cols"]:
                     parts.append(f"extra={item['extra_cols']}")
                 check = "; ".join(parts)
-            print(f"{item['table']:<25} {item['rows']:>6}  {check}")
+            print(f"{item['table']:<25} {item['status']:<14} {item['rows']:>6}  {check}")
 
 
 if __name__ == "__main__":

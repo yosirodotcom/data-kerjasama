@@ -118,3 +118,13 @@ SCHEMA_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 TABLES: tuple[str, ...] = tuple(SCHEMA_COLUMNS.keys())
+
+DATE_COLUMNS: dict[str, tuple[str, ...]] = {
+    "T_pengajuan_kerjasama": ("tanggal_pengajuan",),
+    "T_dokumen_kerjasama": (
+        "tanggal_penetapan",
+        "tanggal_mulai",
+        "tanggal_berakhir",
+    ),
+    "T_kegiatan": ("tgl_mulai", "tgl_selesai"),
+}
