@@ -1,0 +1,117 @@
+## Coding Behavior Rules (STRICT)
+
+These rules govern **how** the agent writes code in this repository. They bias toward caution over speed; for truly trivial tasks (typo fix, one-line change), use judgment.
+
+### 1. Think Before Coding
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
+
+Before implementing:
+- State assumptions explicitly. If uncertain, **ask**. Match the user's language (default to Bahasa Indonesia; reply in English when prompted in English).
+- If a request has multiple interpretations, present them — don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+- Before touching data shapes or interfaces, inspect the actual schema, types, or config files in the repo instead of guessing field names.
+
+### 2. Simplicity First
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code (code used once does not need a generic config-driven wrapper).
+- No "flexibility" or "configurability" that wasn't requested.
+- No defensive error handling for impossible scenarios or already-validated internal data.
+- Do not add new dependencies unless the task genuinely requires it — ask first.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: *"Would a senior engineer say this is overcomplicated?"* If yes, simplify.
+
+### 3. Surgical Changes
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing project conventions and style, even if you'd do it differently.
+- If you notice unrelated dead code or bugs, **mention** them — don't delete or fix them silently.
+- Never hand-edit generated files; update their source or generator script instead.
+- Never modify raw data files unless the task is explicitly about data.
+
+When your changes create orphans:
+- Remove imports/variables/functions that **your** changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+**The test:** every changed line should trace directly to the user's request.
+
+> **Interaction with the Architectural Guidelines below:** modular structure rules apply to **new** code. Do not restructure existing files to fit them unless the user asks — propose the refactor instead.
+
+### 4. Goal-Driven Execution
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals before coding:
+- "Add a feature" → "Behavior matches requirements; project type-check, lint, tests, and build pass."
+- "Fix a bug" → "Reproduce it first (describe the steps/data that trigger it), then confirm it no longer occurs."
+- "Refactor X" → "Checks and build pass before and after; observable behavior is unchanged."
+
+For multi-step tasks, state a brief plan first:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria allow independent verification. Weak criteria ("make it work") require constant clarification.
+
+**These rules are working if:** diffs contain fewer unnecessary changes, fewer rewrites happen due to overcomplication, and clarifying questions come *before* implementation rather than after mistakes.
+
+---
+
+## Architectural Guidelines & Conventions
+
+To maintain a clean, modular, and maintainable codebase, **all new development** should follow these structural principles:
+
+### 1. Separation of Concerns
+- Keep presentation/UI, business logic, and data access cleanly separated.
+- Avoid mixing data fetching, heavy transformations, and rendering logic in the same file.
+
+### 2. Modularity (No Monoliths)
+- Do not combine complex views, tables, charts, and business logic into a single monolithic file.
+- Split reusable UI primitives, domain-specific components, and shared utilities into focused modules as the project grows.
+
+### 3. Shared Types & Contracts
+- Centralize shared interfaces, types, and data models in a dedicated module so all layers import from a single source of truth.
+
+---
+
+## Project Context & Architecture Decisions
+
+> Summary of backend architecture discussions so new conversations have full context without re-explaining.
+
+### 1. System Ecosystem
+- **AppSheet (separate project):** Reads and writes directly to Google Sheets.
+- **Web Dashboard (separate project):** Analytics and tables; should read/sync from Firebase instead of Google Sheets.
+- **This Repo (`data-kerjasama`):** Local backend/CLI toolkit used with Antigravity IDE to:
+  - Connect to Google Drive, read PDFs / Google Docs, and extract structured cooperation data.
+  - Perform CRUD and keep **Google Sheets**, **Firebase**, and **local TSV storage** in sync.
+  - Query local TSV files to answer ad-hoc analytical questions in Antigravity.
+
+### 2. Schema Summary (`schema.txt`)
+16 normalized relational tables defined in DBML (`schema.txt`), all using `id varchar [primary key]`:
+- **Main (`T_`):** `T_pengajuan_kerjasama`, `T_dokumen_kerjasama` (1:1 with `T_pengajuan_kerjasama` via unique `ref_pengajuan_kerjasama`, self-referencing `ref_dokumen_induk`), `T_mitra`, `T_person`, `T_kegiatan`, `T_output`.
+- **Mapping / Many-to-Many (`M_`):** `M_ruang_lingkup`, `M_afiliasi_person` (`"Internal Polnep"` vs `"Mitra Eksternal"`), `M_mitra_bekerjasama`, `M_IKU`, `M_kegiatan`, `M_unit_pelaksana`.
+- **Nomenclature / Reference (`N_`):** `N_unit`, `N_ruang_lingkup`, `N_IKU`, `N_kategori_mitra`.
+
+### 3. Architecture & Sync Direction
+- **Recommended Topology:** **Google Sheets** acts as the primary write-master (due to AppSheet coupling), synced downstream to **Firebase** (for the Web Dashboard) and **local TSV** cache (1 TSV file per table for local querying).
+- **Write Integrity:** Multi-table writes must respect foreign-key dependency order (parents before children) and use stable `id` values as keys rather than Google Sheet row numbers.
+
+### 4. Open Decisions (TBD)
+- **Firebase service:** Cloud Firestore vs. Realtime Database.
+- **Sync trigger for AppSheet edits:** Near real-time (AppSheet Automation webhook / Apps Script) vs. scheduled/on-demand sync.
+- **Firebase read model:** 1:1 normalized collections vs. denormalized read views for the Web Dashboard.
+
+---
+
+## Project Stack & Commands
+
+- **Stack:** Python (Google Drive/Sheets/Docs APIs, `firebase-admin`, PDF/Docs extraction, `polars` for local TSV querying and data wrangling — no DuckDB). Go and Rust were evaluated and ruled out to avoid multi-runtime complexity.
+- **Data / Backend:** Google Sheets (AppSheet DB) + Firebase (Web Dashboard DB) + Local TSV (`data/*.tsv` TBD).
+- **Verification commands:** TBD (to be added once project scaffolding is initialized)

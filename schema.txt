@@ -1,0 +1,184 @@
+// Use DBML to define your database structure
+// Docs: https://dbml.dbdiagram.io/docs
+
+// ==========================================
+// MAIN TABLES (T_)
+// ==========================================
+
+Table T_pengajuan_kerjasama {
+  id varchar [primary key]
+  status_pengajuan varchar
+  tanggal_pengajuan date  
+  sifat_pengajuan varchar
+  jenis_dokumen varchar
+  judul_dokumen varchar
+  tentang varchar
+  durasi_perjanjian integer
+  satuan_durasi_perjanjian varchar
+  inisiasi varchar
+  ref_unit_polnep varchar [Ref: > N_unit.id]
+  ref_inisiator varchar [Ref: > M_afiliasi_person.id] 
+}
+
+Table T_dokumen_kerjasama {
+  id varchar [primary key]
+  status_laporkerma varchar
+  ref_pengajuan_kerjasama varchar [unique, Ref: - T_pengajuan_kerjasama.id]
+  ref_dokumen_induk varchar [Ref: > T_dokumen_kerjasama.id] 
+  deskripsi varchar
+  link_dokumen url
+  nomor_dokumen varchar
+  tanggal_penetapan date
+  ref_penandatangan varchar [Ref: > M_afiliasi_person.id]
+  tanggal_mulai date
+  tanggal_berakhir date
+  kelengkapan_data boolean
+} 
+
+Table T_mitra {
+  id varchar [primary key]
+  mitra varchar
+  kategori_mitra varchar [Ref: > N_kategori_mitra.id]
+  profil varchar
+  sub_kategori_mitra varchar
+  alamat varchar
+  negara_mitra varchar
+  provinsi_mitra varchar
+  kabupaten_kota_mitra varchar
+  email varchar
+  telepon varchar
+  kodepos varchar
+  website varchar
+  logo path   
+}
+
+Table T_person {
+  id varchar [primary key]
+  nama varchar
+  email varchar
+  telepon varchar
+  alamat varchar
+  salutation varchar
+}
+
+Table T_kegiatan {
+  id varchar [primary key]
+  link_pengajuan_kerjasama url
+  link_laporan_kegiatan url
+  foto_kegiatan url
+  ref_pic varchar [Ref: > M_afiliasi_person.id]
+  wilayah_kerjasama varchar  
+  ref_ruang_lingkup varchar [Ref: > N_ruang_lingkup.id]
+  sub_kategori varchar
+  nama_kegiatan varchar
+  deskripsi_kegiatan varchar
+  tgl_mulai date
+  tgl_selesai date
+  nilai_kontrak decimal(18,2)
+  alokasi_anggaran decimal(18,2)
+  income_generate decimal(18,2)
+  sasaran_kegiatan varchar
+  indikator_kinerja varchar
+}
+
+Table T_output {
+  id varchar [primary key]
+  ref_kegiatan varchar [Ref: > T_kegiatan.id] 
+  output varchar
+  jumlah integer
+  satuan varchar
+  link_bukti url 
+  keterangan varchar
+}
+
+
+
+
+// ==========================================
+// MANY-TO-MANY / MAPPING TABLES (M_)
+// ==========================================
+
+Table M_ruang_lingkup {
+  id varchar [primary key]
+  ref_dokumen_kerjasama varchar [not null, Ref: > T_dokumen_kerjasama.id] //part of
+  ref_ruang_lingkup varchar [not null, Ref: > N_ruang_lingkup.id]
+} 
+
+Table M_afiliasi_person {
+  id varchar [primary key]
+  ref_person varchar [not null, Ref: > T_person.id] //part of
+  jenis_afiliasi varchar [not null] // "Internal Polnep" atau "Mitra Eksternal"
+  ref_mitra varchar [Ref: > T_mitra.id] // diisi jika Mitra Eksternal
+  ref_unit_polnep varchar [Ref: > N_unit.id] // diisi jika Internal Polnep
+  jabatan varchar
+  status_aktif boolean
+}
+
+Table M_mitra_bekerjasama {
+  id varchar [primary key]
+  ref_pengajuan_kerjasama varchar [not null, Ref: > T_pengajuan_kerjasama.id] //part of
+  ref_mitra varchar [not null, Ref: > T_mitra.id]
+  ref_pic_mitra varchar [Ref: > M_afiliasi_person.id]
+  ref_penandatangan_mitra varchar [Ref: > M_afiliasi_person.id]
+  nomor_dokumen_mitra varchar
+} 
+
+Table M_IKU {
+  id varchar [primary key]
+  ref_kegiatan varchar [not null, Ref: > T_kegiatan.id] //part of
+  ref_IKU varchar [not null, Ref: > N_IKU.id]
+} // OK
+
+Table M_kegiatan {
+  id varchar [primary key]
+  ref_dokumen_kerjasama varchar [not null, Ref: > T_dokumen_kerjasama.id] //part of
+  ref_kegiatan varchar [not null, Ref: > T_kegiatan.id]
+} // OK
+
+
+Table M_unit_pelaksana {
+  id varchar [primary key]
+  ref_kegiatan varchar [not null, ref: > T_kegiatan.id] //part of
+  ref_person varchar [ref: > T_person.id]
+  ref_unit varchar [ref: > N_unit.id] 
+  status varchar 
+  no_id varchar
+  jabatan varchar
+} 
+
+
+
+// ==========================================
+// NOMENCLATURE / REFERENCE TABLES (N_)
+// ==========================================
+
+Table N_unit {
+  id varchar [primary key]
+  unit varchar
+  kategori varchar
+  kampus varchar
+  jurusan varchar
+} 
+
+Table N_ruang_lingkup {
+  id varchar [primary key]
+  ruang_lingkup varchar
+  jenis_kerjasama varchar
+  kategori varchar
+  keterangan varchar
+} 
+
+Table N_IKU {
+  id varchar [primary key]
+  iku varchar
+  keterangan varchar
+}
+
+Table N_kategori_mitra {
+  id varchar [primary key]
+  kategori_mitra varchar
+}
+
+
+
+
