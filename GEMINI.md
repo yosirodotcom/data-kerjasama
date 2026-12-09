@@ -108,6 +108,10 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 - **Sync trigger for AppSheet edits:** Near real-time (AppSheet Automation webhook / Apps Script) vs. scheduled/on-demand sync.
 - **Firebase read model:** 1:1 normalized collections vs. denormalized read views for the Web Dashboard.
 
+### 5. Date Storage & Display Convention
+- **Storage (`data/*.tsv` & Firebase):** Always store dates as ISO `YYYY-MM-DD` for unambiguous sorting, filtering, and Polars date parsing.
+- **Display (MANDATORY in all responses, tables, CLI outputs, and reports):** Always format dates shown to the user as `dd-MMM-YYYY` with 3-letter Indonesian month abbreviations (`Jan`, `Feb`, `Mar`, `Apr`, `Mei`, `Jun`, `Jul`, `Agt`, `Sep`, `Okt`, `Nov`, `Des`), e.g. `12-Des-2026`.
+
 ---
 
 ## Project Stack & Commands
