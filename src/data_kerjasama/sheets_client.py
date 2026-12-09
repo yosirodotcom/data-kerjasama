@@ -107,3 +107,62 @@ class SheetsClient:
 
             rows.append(padded)
         return raw_headers, rows
+
+    def append_rows(
+        self,
+        spreadsheet_id: str,
+        rows: list[list[Any]],
+        sheet_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Append rows to a worksheet using USER_ENTERED formatting."""
+        title = sheet_name or self.get_first_sheet_title(spreadsheet_id)
+        escaped = title.replace("'", "''")
+        return (
+            self._service.spreadsheets()
+            .values()
+            .append(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{escaped}'!A1",
+                valueInputOption="USER_ENTERED",
+                insertDataOption="INSERT_ROWS",
+                body={"values": rows},
+            )
+            .execute()
+        )
+
+    def update_row_by_id(
+        self,
+        spreadsheet_id: str,
+        row_id: str,
+        row_values: list[Any],
+        sheet_name: str | None = None,
+    ) -> bool:
+        """Find the row matching row_id in the 'id' column and update it in place."""
+        title = sheet_name or self.get_first_sheet_title(spreadsheet_id)
+        headers, rows = self.read_table(spreadsheet_id, sheet_name=title)
+        if "id" not in headers:
+            raise ValueError(f"Spreadsheet {spreadsheet_id} has no 'id' column.")
+        id_col_idx = headers.index("id")
+
+        target_row_num: int | None = None
+        for idx, row in enumerate(rows, start=2):
+            if id_col_idx < len(row) and row[id_col_idx] == row_id:
+                target_row_num = idx
+                break
+
+        if target_row_num is None:
+            return False
+
+        escaped = title.replace("'", "''")
+        (
+            self._service.spreadsheets()
+            .values()
+            .update(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{escaped}'!A{target_row_num}",
+                valueInputOption="USER_ENTERED",
+                body={"values": [row_values]},
+            )
+            .execute()
+        )
+        return True

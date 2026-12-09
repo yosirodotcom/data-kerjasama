@@ -111,8 +111,9 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 - **Storage (`data/*.tsv` & Firebase):** Always store dates as ISO `YYYY-MM-DD` for unambiguous sorting, filtering, and Polars date parsing.
 - **Display (MANDATORY in all responses, tables, CLI outputs, and reports):** Always format dates shown to the user as `dd-MMM-YYYY` with 3-letter Indonesian month abbreviations (`Jan`, `Feb`, `Mar`, `Apr`, `Mei`, `Jun`, `Jul`, `Agt`, `Sep`, `Okt`, `Nov`, `Des`), e.g. `12-Des-2026`.
 
-### 6. Chat Triggers
+### 6. Chat Triggers & Workspace Skills
 - **`Sync Gsheet`** (case-insensitive): Run `.venv\Scripts\python.exe -m data_kerjasama.cli sync` to incrementally pull Google Sheets → `data/*.tsv` (with ISO `YYYY-MM-DD` dates) and push changed/deleted docs → Cloud Firestore, then summarize what changed.
+- **Workspace Skills (`.agents/skills/<nama>/SKILL.md`):** Multi-step feature workflows live as on-demand workspace skills instead of bloating this file (e.g., `ekstrak-dokumen` for document extraction & review).
 
 ---
 
@@ -125,3 +126,7 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
   - `.venv\Scripts\python.exe -m data_kerjasama.cli sheets pull` (GSheet → Local TSV)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli firebase push` (Local TSV → Cloud Firestore)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli drive list` (List Google Drive files)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli drive fetch <id_or_url>` (Download Drive file / export Google Doc)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli drive upload <local_path>` (Upload file to Drive, default `2026/Scans`)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli check categories|mitra|person` (Inspect reference enums, mitra history, and person affiliations)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli staging validate|apply <md_path>` (Validate and apply Markdown staging to Drive, Sheets, TSV, and Firestore)

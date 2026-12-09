@@ -3,14 +3,36 @@
 from __future__ import annotations
 
 import io
+import mimetypes
+import re
 from pathlib import Path
 from typing import Any
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseDownload
+from googleapiclient.http import MediaFileUpload, MediaIoBaseDownload
 
 from data_kerjasama.google_auth import get_credentials
+
+_DRIVE_URL_PATTERNS = (
+    re.compile(r"/d/([a-zA-Z0-9_-]+)"),
+    re.compile(r"/folders/([a-zA-Z0-9_-]+)"),
+    re.compile(r"[?&]id=([a-zA-Z0-9_-]+)"),
+)
+
+
+def parse_file_id(id_or_url: str) -> str:
+    """Extract a Google Drive/Docs/Folders ID from a URL or return a plain ID."""
+    text = id_or_url.strip()
+    if not text:
+        raise ValueError("Empty Drive file ID or URL.")
+    if "http" not in text and "/" not in text:
+        return text
+    for pattern in _DRIVE_URL_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            return match.group(1)
+    raise ValueError(f"Could not extract Drive file ID from: {id_or_url}")
 
 
 class DriveClient:
@@ -81,3 +103,33 @@ class DriveClient:
         """Return the webViewLink for a Drive file."""
         meta = self.get_file_metadata(file_id)
         return meta.get("webViewLink", "")
+
+    def upload_file(
+        self,
+        local_path: Path,
+        folder_id: str,
+        name: str | None = None,
+        mime_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Upload a local file to a Google Drive folder and return its metadata."""
+        if not local_path.is_file():
+            raise FileNotFoundError(f"Local file not found: {local_path}")
+        resolved_mime = (
+            mime_type
+            or mimetypes.guess_type(str(local_path))[0]
+            or "application/octet-stream"
+        )
+        metadata = {
+            "name": name or local_path.name,
+            "parents": [folder_id],
+        }
+        media = MediaFileUpload(str(local_path), mimetype=resolved_mime, resumable=True)
+        return (
+            self._service.files()
+            .create(
+                body=metadata,
+                media_body=media,
+                fields="id, name, mimeType, webViewLink",
+            )
+            .execute()
+        )

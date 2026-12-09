@@ -228,3 +228,6 @@ secrets/
 
 # Local data cache
 data/
+
+# Extraction staging & downloads
+staging/
