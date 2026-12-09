@@ -128,3 +128,17 @@ DATE_COLUMNS: dict[str, tuple[str, ...]] = {
     ),
     "T_kegiatan": ("tgl_mulai", "tgl_selesai"),
 }
+
+INT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "T_pengajuan_kerjasama": ("durasi_perjanjian",),
+    "T_output": ("jumlah",),
+}
+
+FLOAT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "T_kegiatan": ("nilai_kontrak", "alokasi_anggaran", "income_generate"),
+}
+
+BOOL_COLUMNS: dict[str, tuple[str, ...]] = {
+    "T_dokumen_kerjasama": ("kelengkapan_data",),
+    "M_afiliasi_person": ("status_aktif",),
+}

@@ -20,6 +20,12 @@ CREDENTIALS_FILE = Path(
 TOKEN_FILE = Path(
     os.getenv("GOOGLE_TOKEN_FILE", SECRETS_DIR / "token.json")
 )
+FIREBASE_CREDENTIALS_FILE = Path(
+    os.getenv(
+        "FIREBASE_CREDENTIALS_FILE",
+        SECRETS_DIR / "firebase-service-account.json",
+    )
+)
 
 GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/drive",

@@ -1,0 +1,151 @@
+"""Diff-based sync from local TSV files to Cloud Firestore."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+from typing import Any, Sequence
+
+import polars as pl
+
+from data_kerjasama.config import DATA_DIR
+from data_kerjasama.firebase_client import batch_sync_collection, get_firestore_client
+from data_kerjasama.schema import BOOL_COLUMNS, FLOAT_COLUMNS, INT_COLUMNS, TABLES
+
+_FIRESTORE_STATE_FILENAME = ".firestore_sync_state.json"
+
+
+def _parse_int(raw: str) -> int | str:
+    cleaned = raw.strip().replace(",", "").replace(".", "")
+    try:
+        return int(cleaned)
+    except ValueError:
+        return raw
+
+
+def _parse_float(raw: str) -> float | str:
+    cleaned = re.sub(r"[^\d,.\-]", "", raw.strip())
+    if "," in cleaned and "." in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "," in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    try:
+        return float(cleaned)
+    except ValueError:
+        return raw
+
+
+def _parse_bool(raw: str) -> bool | str:
+    lowered = raw.strip().lower()
+    if lowered in {"true", "1", "yes"}:
+        return True
+    if lowered in {"false", "0", "no"}:
+        return False
+    return raw
+
+
+def _row_to_document(table_name: str, row: dict[str, str | None]) -> dict[str, Any]:
+    """Convert a TSV string row dict into a typed Firestore document."""
+    int_cols = set(INT_COLUMNS.get(table_name, ()))
+    float_cols = set(FLOAT_COLUMNS.get(table_name, ()))
+    bool_cols = set(BOOL_COLUMNS.get(table_name, ()))
+
+    doc: dict[str, Any] = {}
+    for col, value in row.items():
+        if value is None or value == "":
+            doc[col] = None
+        elif col in int_cols:
+            doc[col] = _parse_int(value)
+        elif col in float_cols:
+            doc[col] = _parse_float(value)
+        elif col in bool_cols:
+            doc[col] = _parse_bool(value)
+        else:
+            doc[col] = value
+    return doc
+
+
+def _hash_doc(doc: dict[str, Any]) -> str:
+    """Compute a deterministic 16-char hash of a document payload."""
+    payload = json.dumps(doc, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _load_state(path: Path) -> dict[str, dict[str, str]]:
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _save_state(path: Path, state: dict[str, dict[str, str]]) -> None:
+    path.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def push_all_tables(
+    data_dir: Path | None = None,
+    tables: Sequence[str] | None = None,
+    force: bool = False,
+) -> list[dict[str, Any]]:
+    """Push changed or deleted rows from local TSV files to Cloud Firestore."""
+    target_dir = data_dir or DATA_DIR
+    selected_tables = tuple(tables) if tables else TABLES
+    unknown = [t for t in selected_tables if t not in TABLES]
+    if unknown:
+        raise ValueError(f"Unknown table(s): {unknown}")
+
+    state_path = target_dir / _FIRESTORE_STATE_FILENAME
+    state = _load_state(state_path)
+    db = get_firestore_client()
+
+    summaries: list[dict[str, Any]] = []
+    for table_name in selected_tables:
+        tsv_path = target_dir / f"{table_name}.tsv"
+        if not tsv_path.exists():
+            raise FileNotFoundError(
+                f"Local TSV not found: {tsv_path}. Run 'sheets pull' first."
+            )
+
+        df = pl.read_csv(tsv_path, separator="\t", infer_schema_length=0)
+        prev_hashes = state.get(table_name, {})
+        current_hashes: dict[str, str] = {}
+        upserts: dict[str, dict[str, Any]] = {}
+        empty_id = 0
+
+        for row in df.iter_rows(named=True):
+            doc_id = (row.get("id") or "").strip()
+            if not doc_id:
+                empty_id += 1
+                continue
+
+            doc = _row_to_document(table_name, row)
+            doc_hash = _hash_doc(doc)
+            current_hashes[doc_id] = doc_hash
+            if force or prev_hashes.get(doc_id) != doc_hash:
+                upserts[doc_id] = doc
+
+        deletes = [doc_id for doc_id in prev_hashes if doc_id not in current_hashes]
+        if upserts or deletes:
+            batch_sync_collection(db, table_name, upserts, deletes)
+
+        state[table_name] = current_hashes
+        _save_state(state_path, state)
+
+        total_valid = len(current_hashes)
+        skipped = total_valid - len(upserts)
+        summaries.append(
+            {
+                "table": table_name,
+                "total": total_valid,
+                "upserted": len(upserts),
+                "deleted": len(deletes),
+                "skipped": skipped,
+                "empty_id": empty_id,
+            }
+        )
+
+    return summaries

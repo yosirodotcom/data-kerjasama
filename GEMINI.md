@@ -104,18 +104,24 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 - **Write Integrity:** Multi-table writes must respect foreign-key dependency order (parents before children) and use stable `id` values as keys rather than Google Sheet row numbers.
 
 ### 4. Open Decisions (TBD)
-- **Firebase service:** Cloud Firestore vs. Realtime Database.
-- **Sync trigger for AppSheet edits:** Near real-time (AppSheet Automation webhook / Apps Script) vs. scheduled/on-demand sync.
-- **Firebase read model:** 1:1 normalized collections vs. denormalized read views for the Web Dashboard.
+- **Firebase service & read model (Decided):** **Cloud Firestore** with 1:1 normalized collections matching `schema.txt`; images remain stored in **Google Drive** (referenced via Drive IDs/links).
+- **Sync trigger for AppSheet edits (TBD):** Near real-time (AppSheet Automation webhook / Apps Script) vs. scheduled/on-demand sync.
 
 ### 5. Date Storage & Display Convention
 - **Storage (`data/*.tsv` & Firebase):** Always store dates as ISO `YYYY-MM-DD` for unambiguous sorting, filtering, and Polars date parsing.
 - **Display (MANDATORY in all responses, tables, CLI outputs, and reports):** Always format dates shown to the user as `dd-MMM-YYYY` with 3-letter Indonesian month abbreviations (`Jan`, `Feb`, `Mar`, `Apr`, `Mei`, `Jun`, `Jul`, `Agt`, `Sep`, `Okt`, `Nov`, `Des`), e.g. `12-Des-2026`.
+
+### 6. Chat Triggers
+- **`Sync Gsheet`** (case-insensitive): Run `.venv\Scripts\python.exe -m data_kerjasama.cli sync` to incrementally pull Google Sheets → `data/*.tsv` (with ISO `YYYY-MM-DD` dates) and push changed/deleted docs → Cloud Firestore, then summarize what changed.
 
 ---
 
 ## Project Stack & Commands
 
 - **Stack:** Python (Google Drive/Sheets/Docs APIs, `firebase-admin`, PDF/Docs extraction, `polars` for local TSV querying and data wrangling — no DuckDB). Go and Rust were evaluated and ruled out to avoid multi-runtime complexity.
-- **Data / Backend:** Google Sheets (AppSheet DB) + Firebase (Web Dashboard DB) + Local TSV (`data/*.tsv` TBD).
-- **Verification commands:** TBD (to be added once project scaffolding is initialized)
+- **Data / Backend:** Google Sheets (AppSheet DB) + Cloud Firestore (Web Dashboard DB) + Local TSV (`data/*.tsv`).
+- **CLI Commands:**
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli sync` (GSheet → Local TSV → Cloud Firestore)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli sheets pull` (GSheet → Local TSV)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli firebase push` (Local TSV → Cloud Firestore)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli drive list` (List Google Drive files)

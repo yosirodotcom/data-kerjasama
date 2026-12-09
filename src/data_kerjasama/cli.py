@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from data_kerjasama.drive_client import DriveClient
+from data_kerjasama.firestore_sync import push_all_tables
 from data_kerjasama.tsv_sync import pull_all_tables
 
 
@@ -40,7 +41,73 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Re-download all tables even if modifiedTime has not changed.",
     )
+
+    firebase_parser = subparsers.add_parser(
+        "firebase", help="Firebase / Cloud Firestore operations."
+    )
+    firebase_sub = firebase_parser.add_subparsers(
+        dest="firebase_command", required=True
+    )
+    push_parser = firebase_sub.add_parser(
+        "push", help="Sync local TSV tables to Cloud Firestore (diff-based)."
+    )
+    push_parser.add_argument(
+        "--tables",
+        nargs="*",
+        help="Optional subset of table names to sync.",
+    )
+    push_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force upload all rows even if hashes match cached state.",
+    )
+    push_parser.add_argument(
+        "--data-dir", help="Local directory containing TSV files."
+    )
+
+    sync_parser = subparsers.add_parser(
+        "sync", help="Sync Google Sheets -> Local TSV -> Cloud Firestore."
+    )
+    sync_parser.add_argument("--folder-id", help="Drive folder ID containing tables.")
+    sync_parser.add_argument(
+        "--data-dir", help="Local directory containing TSV files."
+    )
+    sync_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force full pull from Sheets and full push to Firestore.",
+    )
     return parser
+
+
+def _print_pull_summary(results: list[dict[str, Any]]) -> None:
+    print(f"{'TABLE':<25} {'STATUS':<14} {'ROWS':>6}  SCHEMA CHECK")
+    print("-" * 90)
+    for item in results:
+        if item["status"] == "MISSING_SHEET":
+            check = "MISSING_SHEET"
+        elif not item["missing_cols"] and not item["extra_cols"]:
+            check = "OK"
+        else:
+            parts = []
+            if item["missing_cols"]:
+                parts.append(f"missing={item['missing_cols']}")
+            if item["extra_cols"]:
+                parts.append(f"extra={item['extra_cols']}")
+            check = "; ".join(parts)
+        print(f"{item['table']:<25} {item['status']:<14} {item['rows']:>6}  {check}")
+
+
+def _print_push_summary(results: list[dict[str, Any]]) -> None:
+    print(
+        f"{'TABLE':<25} {'TOTAL':>6} {'UPSERTED':>8} {'DELETED':>7} {'SKIPPED':>7} {'EMPTY_ID':>8}"
+    )
+    print("-" * 70)
+    for item in results:
+        print(
+            f"{item['table']:<25} {item['total']:>6} {item['upserted']:>8} "
+            f"{item['deleted']:>7} {item['skipped']:>7} {item['empty_id']:>8}"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -74,21 +141,31 @@ def main(argv: Sequence[str] | None = None) -> None:
             data_dir=out_dir,
             force=args.force,
         )
-        print(f"{'TABLE':<25} {'STATUS':<14} {'ROWS':>6}  SCHEMA CHECK")
-        print("-" * 90)
-        for item in results:
-            if item["status"] == "MISSING_SHEET":
-                check = "MISSING_SHEET"
-            elif not item["missing_cols"] and not item["extra_cols"]:
-                check = "OK"
-            else:
-                parts = []
-                if item["missing_cols"]:
-                    parts.append(f"missing={item['missing_cols']}")
-                if item["extra_cols"]:
-                    parts.append(f"extra={item['extra_cols']}")
-                check = "; ".join(parts)
-            print(f"{item['table']:<25} {item['status']:<14} {item['rows']:>6}  {check}")
+        _print_pull_summary(results)
+    elif args.command == "firebase" and args.firebase_command == "push":
+        data_dir = Path(args.data_dir) if args.data_dir else None
+        results = push_all_tables(
+            data_dir=data_dir,
+            tables=args.tables,
+            force=args.force,
+        )
+        _print_push_summary(results)
+    elif args.command == "sync":
+        data_dir = Path(args.data_dir) if args.data_dir else None
+        print("[1/2] Pulling Google Sheets -> Local TSV...")
+        pull_results = pull_all_tables(
+            folder_id=args.folder_id,
+            data_dir=data_dir,
+            force=args.force,
+        )
+        _print_pull_summary(pull_results)
+
+        print("\n[2/2] Pushing Local TSV -> Cloud Firestore...")
+        push_results = push_all_tables(
+            data_dir=data_dir,
+            force=args.force,
+        )
+        _print_push_summary(push_results)
 
 
 if __name__ == "__main__":
