@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +25,7 @@ from webdriver_manager.chrome import ChromeDriverManager
 
 from data_kerjasama.config import (
     LAPORKERMA_CHROME_PROFILE_DIR,
+    LAPORKERMA_DEBUG_PORT,
     LAPORKERMA_TEMP_DIR,
 )
 from data_kerjasama.drive_client import DriveClient, parse_file_id
@@ -134,25 +138,55 @@ def _clean_int_str(raw: Any) -> str:
         return str(raw).strip()
 
 
+def _is_debug_chrome_running(port: int) -> bool:
+    """Return True if a Chrome instance is listening on the DevTools port."""
+    try:
+        resp = requests.get(f"http://127.0.0.1:{port}/json/version", timeout=1.5)
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
+def _find_chrome_executable() -> str:
+    """Locate the local Google Chrome executable on Windows/PATH."""
+    candidates: list[Path] = []
+    for env_key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        base = os.getenv(env_key)
+        if base:
+            candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    which_chrome = shutil.which("chrome") or shutil.which("chrome.exe") or shutil.which("google-chrome")
+    if which_chrome:
+        return which_chrome
+    raise FileNotFoundError(
+        "Google Chrome (chrome.exe) tidak ditemukan. Pastikan Chrome sudah terpasang."
+    )
+
+
 class LaporKermaBot:
-    """Headless-launched Chrome Selenium bot for filling LaporKerma forms."""
+    """Non-headless Chrome Selenium bot for filling LaporKerma forms."""
 
     def __init__(
         self,
         user_data_dir: Path | None = None,
         temp_dir: Path | None = None,
+        debug_port: int = LAPORKERMA_DEBUG_PORT,
         log_callback: Callable[[str], None] | None = None,
     ) -> None:
         self.driver: webdriver.Chrome | None = None
         self.user_data_dir = Path(user_data_dir or LAPORKERMA_CHROME_PROFILE_DIR)
         self.temp_dir = Path(temp_dir or LAPORKERMA_TEMP_DIR)
+        self.debug_port = debug_port
+        self._attached_to_existing = False
         self.log_callback = log_callback
 
     def log(self, message: str) -> None:
         if self.log_callback:
             self.log_callback(message)
         else:
-            print(message)
+            print(message, flush=True)
 
     def cleanup_temp_files(self) -> None:
         """Delete previous temporary PDFs inside staging/laporkerma_tmp."""
@@ -167,11 +201,64 @@ class LaporKermaBot:
 
     def close_driver(self) -> None:
         if self.driver:
-            try:
-                self.driver.quit()
-            except Exception:
-                pass
+            if not self._attached_to_existing:
+                try:
+                    self.driver.quit()
+                except Exception:
+                    pass
             self.driver = None
+            self._attached_to_existing = False
+
+    def launch_persistent_browser(self, open_url: str = LAPORKERMA_LOGIN_URL) -> None:
+        """Launch a persistent Chrome window with remote debugging enabled."""
+        if _is_debug_chrome_running(self.debug_port):
+            self.log(
+                f"Chrome persisten sudah berjalan di port {self.debug_port}. "
+                "Silakan gunakan jendela Chrome yang terbuka; tidak perlu ditutup antar dokumen."
+            )
+            return
+
+        chrome_exe = _find_chrome_executable()
+        self.user_data_dir.mkdir(parents=True, exist_ok=True)
+        self.log(
+            f"Membuka Chrome persisten di port {self.debug_port} dengan profil: {self.user_data_dir}"
+        )
+        proc = subprocess.Popen(
+            [
+                chrome_exe,
+                f"--remote-debugging-port={self.debug_port}",
+                f"--user-data-dir={self.user_data_dir}",
+                "--start-maximized",
+                "--no-first-run",
+                "--no-default-browser-check",
+                open_url,
+            ]
+        )
+        self.log(
+            "Chrome persisten terbuka. Silakan login secara manual 1x (dan selesaikan reCAPTCHA). "
+            "JANGAN tutup jendela Chrome ini setelah login agar pengisian dokumen berikutnya langsung lanjut tanpa login ulang."
+        )
+        proc.wait()
+        self.log("Jendela Chrome persisten telah ditutup.")
+
+    def wait_until_closed(self, poll_interval: float = 1.5) -> None:
+        """Keep the process alive until the user closes the Chrome window."""
+        if not self.driver:
+            return
+        self.log("Menunggu jendela Chrome ditutup oleh pengguna...")
+        try:
+            while True:
+                try:
+                    if not self.driver.window_handles:
+                        break
+                except Exception:
+                    break
+                time.sleep(poll_interval)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.close_driver()
+            self.log("Jendela Chrome telah ditutup.")
 
     def setup_driver(self, detach: bool = True) -> None:
         """Initialize Chrome WebDriver with persistent bot profile."""
@@ -184,6 +271,30 @@ class LaporKermaBot:
                 self.log("Driver lama tidak merespons. Memulai ulang...")
                 self.driver = None
 
+        if _is_debug_chrome_running(self.debug_port):
+            self.log(
+                f"Menyambungkan ke Chrome persisten yang sudah terbuka (127.0.0.1:{self.debug_port})..."
+            )
+            attach_options = webdriver.ChromeOptions()
+            attach_options.page_load_strategy = "eager"
+            attach_options.add_experimental_option(
+                "debuggerAddress", f"127.0.0.1:{self.debug_port}"
+            )
+            try:
+                service = ChromeService(ChromeDriverManager().install())
+                self.driver = webdriver.Chrome(service=service, options=attach_options)
+            except Exception as wdm_exc:
+                self.log(
+                    f"webdriver-manager gagal ({wdm_exc}), mencoba Selenium Manager bawaan..."
+                )
+                self.driver = webdriver.Chrome(options=attach_options)
+            self._attached_to_existing = True
+            if self.driver.window_handles:
+                self.driver.switch_to.window(self.driver.window_handles[-1])
+            self.log("Berhasil terhubung ke jendela Chrome persisten.")
+            return
+
+        self._attached_to_existing = False
         self.log("Menyiapkan Chrome driver dengan profil LaporKerma...")
         options = webdriver.ChromeOptions()
         options.add_argument("--start-maximized")
@@ -373,12 +484,13 @@ class LaporKermaBot:
             if "auth/login" not in current_url and "kemdiktisaintek.go.id" in current_url:
                 self.log("Sesi login aktif terdeteksi di profil Chrome.")
                 return True
+            self.log(f"Sesi belum aktif (URL saat ini: {current_url}).")
             return False
         except Exception as exc:
             self.log(f"Pengecekan sesi mengalami kendala: {exc}")
             return False
 
-    def open_browser_for_manual_login(self) -> None:
+    def open_browser_for_manual_login(self, wait_for_close: bool = True) -> None:
         """Open Chrome with the persistent bot profile at the LaporKerma login page."""
         self.setup_driver(detach=True)
         assert self.driver is not None
@@ -395,18 +507,53 @@ class LaporKermaBot:
                 "Browser Chrome terbuka. Silakan login secara manual (dan selesaikan reCAPTCHA). "
                 "Setelah berhasil masuk dashboard, tutup jendela Chrome bot lalu lanjutkan perintah fill."
             )
+        if wait_for_close:
+            self.wait_until_closed()
 
-    def login(self, username: str = "", password: str = "") -> None:
-        """Ensure an active LaporKerma session via profile cookie or credentials."""
+    def wait_for_manual_login(
+        self, timeout: int = 300, poll_interval: float = 1.5
+    ) -> None:
+        """Wait in the open Chrome window until manual login leaves the auth page."""
+        assert self.driver is not None
+        current_url = self.driver.current_url or ""
+        if "auth/login" not in current_url:
+            self.driver.get(LAPORKERMA_LOGIN_URL)
+            time.sleep(1.5)
+
+        self.log(
+            "Sesi LaporKerma belum aktif. Silakan login secara manual (dan selesaikan reCAPTCHA) "
+            "di jendela Chrome yang terbuka. Pengisian form akan berjalan otomatis setelah login berhasil."
+        )
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if not self.driver.window_handles:
+                    raise RuntimeError("Jendela Chrome ditutup sebelum login selesai.")
+                current_url = self.driver.current_url or ""
+            except RuntimeError:
+                raise
+            except Exception:
+                raise RuntimeError("Jendela Chrome ditutup sebelum login selesai.")
+
+            if "/auth/" not in current_url and "kemdiktisaintek.go.id" in current_url:
+                time.sleep(1.0)
+                self.log("Login manual berhasil terdeteksi. Melanjutkan pengisian form...")
+                return
+            time.sleep(poll_interval)
+
+        raise RuntimeError(f"Waktu tunggu login manual ({timeout} detik) habis.")
+
+    def login(
+        self, username: str = "", password: str = "", manual_timeout: int = 300
+    ) -> None:
+        """Ensure an active LaporKerma session via profile cookie, manual login, or credentials."""
         assert self.driver is not None
         if self.check_session():
             return
 
         if not username or not password:
-            raise RuntimeError(
-                "Sesi LaporKerma belum aktif atau sudah kedaluwarsa. "
-                "Jalankan `laporkerma login` untuk login manual di Chrome (atau set LAPORKERMA_USERNAME & LAPORKERMA_PASSWORD)."
-            )
+            self.wait_for_manual_login(timeout=manual_timeout)
+            return
 
         self.log("Sesi belum aktif. Mencoba login otomatis...")
         max_retries = 5
@@ -1132,7 +1279,11 @@ class LaporKermaBot:
 
     def _fill_kegiatan_section(self, record: dict[str, Any]) -> None:
         assert self.driver is not None
-        kegiatan_val = record.get("Kegiatan", "")
+        jenis_raw = str(record.get("Jenis_Dokumen_Kerja_Sama", "")).upper()
+        if "MOU" in jenis_raw:
+            kegiatan_val = "Pengabdian Kepada Masyarakat"
+        else:
+            kegiatan_val = record.get("Kegiatan", "")
         if not kegiatan_val:
             return
 
@@ -1207,10 +1358,11 @@ class LaporKermaBot:
         self,
         record: dict[str, Any],
         *,
-        allow_add_mitra: bool = True,
+        allow_add_mitra: bool = False,
         drive_client: DriveClient | None = None,
         username: str = "",
         password: str = "",
+        wait_for_close: bool = True,
     ) -> bool:
         """Download PDF from Drive, open Chrome, and fill the LaporKerma form."""
         client = drive_client or DriveClient()
@@ -1420,6 +1572,13 @@ class LaporKermaBot:
                 f"Pengisian form selesai untuk '{record.get('Judul_Kerja_Sama', '')}'. "
                 "Silakan periksa seluruh isian di jendela Chrome, lalu klik Simpan secara manual."
             )
+            if self._attached_to_existing:
+                self.log(
+                    "Jendela Chrome persisten dibiarkan tetap terbuka. "
+                    "Setelah klik Simpan, Anda bisa langsung lanjut ke dokumen berikutnya tanpa login ulang."
+                )
+            elif wait_for_close:
+                self.wait_until_closed()
             return True
         except Exception as exc:
             self.log(f"Gagal memproses dokumen {record.get('doc_id', '')}: {exc}")

@@ -6,7 +6,7 @@ import io
 import mimetypes
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -66,6 +66,62 @@ class DriveClient:
             .execute()
         )
         return response.get("files", [])
+
+    def search_fulltext(
+        self,
+        terms: Sequence[str],
+        folder_ids: Sequence[str] | None = None,
+        mime_types: Sequence[str] | None = None,
+        page_size: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Search Drive files by fullText content match across one or more terms."""
+        cleaned_terms: list[str] = []
+        seen_terms: set[str] = set()
+        for term in terms:
+            t = term.strip()
+            if t and t.lower() not in seen_terms:
+                seen_terms.add(t.lower())
+                cleaned_terms.append(t)
+        if not cleaned_terms:
+            return []
+
+        base_clauses = ["trashed = false"]
+        if folder_ids:
+            parent_expr = " or ".join(f"'{fid}' in parents" for fid in folder_ids)
+            base_clauses.append(f"({parent_expr})")
+        if mime_types:
+            mime_expr = " or ".join(f"mimeType = '{m}'" for m in mime_types)
+            base_clauses.append(f"({mime_expr})")
+
+        by_id: dict[str, dict[str, Any]] = {}
+        for term in cleaned_terms:
+            escaped = term.replace("\\", "\\\\").replace("'", "\\'")
+            query = " and ".join([*base_clauses, f"fullText contains '{escaped}'"])
+            response = (
+                self._service.files()
+                .list(
+                    q=query,
+                    pageSize=page_size,
+                    fields="files(id, name, mimeType, webViewLink, modifiedTime, parents)",
+                    orderBy="modifiedTime desc",
+                )
+                .execute()
+            )
+            for item in response.get("files", []):
+                fid = item.get("id")
+                if not fid:
+                    continue
+                entry = by_id.setdefault(fid, {**item, "matched_terms": []})
+                if term not in entry["matched_terms"]:
+                    entry["matched_terms"].append(term)
+
+        results = sorted(
+            by_id.values(),
+            key=lambda item: item.get("modifiedTime") or "",
+            reverse=True,
+        )
+        results.sort(key=lambda item: len(item["matched_terms"]), reverse=True)
+        return results
 
     def list_folder_file_ids(self, folder_id: str) -> dict[str, str]:
         """Return a mapping of filename -> file_id for all non-trashed files in folder_id."""

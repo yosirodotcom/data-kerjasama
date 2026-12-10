@@ -113,7 +113,28 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 
 ### 6. Chat Triggers & Workspace Skills
 - **`Sync Gsheet`** (case-insensitive): Run `.venv\Scripts\python.exe -m data_kerjasama.cli sync` to incrementally pull Google Sheets → `data/*.tsv` (with ISO `YYYY-MM-DD` dates) and push changed/deleted docs → Cloud Firestore, then summarize what changed.
+- **Antrean Dokumen Belum Diinput** (mis. *"list kan dokumen yang belum di input datanya"*, *"antrean dokumen belum diinput"*): Jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli drive list --folder-id 1F1xB-F8qIIgIzodJRBI_NpZYIvOZyMqn --limit 100` pada folder `My Drive\0. Dokumen Kerjasama\1. Dokumen Perjanjian\Dok Belum di Input` dan tampilkan daftarnya ke pengguna.
 - **Workspace Skills (`.agents/skills/<nama>/SKILL.md`):** Multi-step feature workflows live as on-demand workspace skills instead of bloating this file (e.g., `ekstrak-dokumen` for document extraction & review).
+
+### 7. Notion MCP Default Scope (STRICT)
+- **Root Page Default & Batas Cakupan:** Semua operasi Notion MCP (`notion_notion`) di repositori ini hanya menargetkan halaman root **`Unit Kerja Sama`** beserta sub-halaman dan database di dalamnya:
+  - **Root Page:** `Unit Kerja Sama` — URL `https://app.notion.com/p/46f9795426f54cfa9893be709f6fb07e` (ID: `46f97954-26f5-4cfa-9893-be709f6fb07e`)
+  - **Sub-halaman & Database di bawahnya:**
+    - `Task Rutin` (DB): `160afa17-6e51-80e8-bbd7-f826181b16d7` (`collection://160afa17-6e51-81ab-80d2-000b904fc51b`)
+    - `Drafting Dokumen Kerja Sama` (Page): `33dafa17-6e51-80b2-83da-e5a4b4f80a1e` → DB `Dokumen Kerja Sama`: `33dafa17-6e51-80c1-822b-d182daa563f4`
+    - `Penawaran Kerja Sama` (Page): `306afa17-6e51-8036-905c-eeec3ade99e7` → DB `Penawaran Kerja Sama`: `306afa17-6e51-805d-ad32-c0b40597761d`
+    - `Tasks Load` (Page): `1b8afa17-6e51-803e-ae42-ed7b89690f27`
+    - `Calendar` (Page): `234afa17-6e51-80bf-8ba2-eff1aee9a85b`
+    - `Notes` (Page): `2aaafa17-6e51-80e1-8578-ee91553a1be` (`collection://2aaafa17-6e51-80fc-b9b0-000b1ddc1065`)
+- **Aturan Wajib:**
+  - Setiap pemanggilan `notion-search` WAJIB menyertakan `page_url: "https://app.notion.com/p/46f9795426f54cfa9893be709f6fb07e"` (atau `data_source_url` dari database di dalam `Unit Kerja Sama`).
+  - JANGAN membaca, mencari, membuat, mengubah, memindahkan, atau menghapus halaman/database di luar `Unit Kerja Sama` kecuali pengguna meminta secara eksplisit.
+  - Jika pengguna menyebut "Notion" tanpa menyebut halaman spesifik, default ke `Unit Kerja Sama` dan turunannya.
+- **Aturan Sinkronisasi Otomatis ke Notion (DB `Dokumen Kerja Sama` — `collection://33dafa17-6e51-8045-810e-000b7c60a715`):**
+  - **Input/Update Data ke GSheet / KSP App (`staging apply` Opsi 1 atau pembaruan data):** Cari task mitra terkait di Notion DB `Dokumen Kerja Sama`, lalu centang `KSP App = "__YES__"` (serta properti relevan lain yang sudah terpenuhi bila masih `__NO__`, seperti `SPKSe`, `Scan`, `Lap. Kegiatan`, `Data Mitra Lengkap`).
+  - **Pelaporan LaporKerma Selesai (`laporkerma mark-done`):** Cari task mitra terkait di Notion DB `Dokumen Kerja Sama`, lalu centang `LaporKerma = "__YES__"` (dan `LapKerma Keg. = "__YES__"` bila laporan kegiatan di LaporKerma juga telah diunggah).
+  - **Pengajuan Kerja Sama Baru (Opsi 2 / SPKSe masuk):** Cek apakah task mitra sudah ada di Notion DB `Dokumen Kerja Sama`; jika sudah ada, perbarui propertinya (`SPKSe = "__YES__"`, `Status = "In progress"`, `Jenis`, `Kegiatan`, `PIC Polnep`), dan jika belum ada, buat entri task baru di DB tersebut.
+  - **Ambiguitas / Tidak Ditemukan:** Jika pencarian menemukan lebih dari satu kandidat task yang ambigu atau tidak menemukan task saat proses update, informasikan kepada pengguna terlebih dahulu sebelum mengubah atau membuat entri baru.
 
 ---
 

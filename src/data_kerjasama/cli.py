@@ -16,6 +16,9 @@ from data_kerjasama.checks import (
 )
 from data_kerjasama.config import (
     DRIVE_DOCS_2026_SCANS_FOLDER_ID,
+    DRIVE_SPKSE_2026_FOLDER_ID,
+    DRIVE_SPKSE_FOLDER_ID,
+    LAPORKERMA_DEBUG_PORT,
     LAPORKERMA_PASSWORD,
     LAPORKERMA_USERNAME,
     STAGING_DIR,
@@ -72,6 +75,32 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Destination Drive folder ID (defaults to 2026/Scans).",
     )
     upload_parser.add_argument("--name", help="Optional target filename in Drive.")
+
+    find_spkse_parser = drive_sub.add_parser(
+        "find-spkse",
+        help="Search SPKSe (and optionally all Drive) by fullText content matches.",
+    )
+    find_spkse_parser.add_argument(
+        "terms",
+        nargs="+",
+        help="Content keywords (mitra name, signatory, Polnep PIC/unit, topic, or doc number).",
+    )
+    find_spkse_parser.add_argument(
+        "--folder-id",
+        action="append",
+        help="Optional parent folder ID override (repeatable).",
+    )
+    find_spkse_parser.add_argument(
+        "--all-drive",
+        action="store_true",
+        help="Search across all Drive instead of restricting to SPKSe folders.",
+    )
+    find_spkse_parser.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="Maximum results per search term (default: 20).",
+    )
 
     sheets_parser = subparsers.add_parser("sheets", help="Google Sheets operations.")
     sheets_sub = sheets_parser.add_subparsers(dest="sheets_command", required=True)
@@ -195,22 +224,34 @@ def _build_parser() -> argparse.ArgumentParser:
     lk_show.add_argument("--data-dir", help="Local directory containing TSV files.")
 
     lk_login = lk_sub.add_parser(
-        "login", help="Open Chrome bot profile on LaporKerma login page for manual login."
+        "login", help="Open persistent Chrome bot profile on LaporKerma login page."
     )
     lk_login.add_argument("--profile-dir", help="Custom Chrome user-data-dir path.")
+    lk_login.add_argument(
+        "--port",
+        type=int,
+        default=LAPORKERMA_DEBUG_PORT,
+        help=f"Remote debugging port for persistent Chrome (default: {LAPORKERMA_DEBUG_PORT}).",
+    )
 
     lk_fill = lk_sub.add_parser(
         "fill", help="Download Drive PDF and auto-fill LaporKerma form in Chrome."
     )
     lk_fill.add_argument("doc_id", help="Document ID (or prefix / exact Nomor_Dokumen).")
     lk_fill.add_argument(
-        "--no-add-mitra",
+        "--add-mitra",
         action="store_true",
-        help="Disable auto-adding missing partners via LaporKerma modal.",
+        help="Allow auto-adding missing partners via LaporKerma modal (disabled by default).",
     )
     lk_fill.add_argument("--username", help="Optional LaporKerma username.")
     lk_fill.add_argument("--password", help="Optional LaporKerma password.")
     lk_fill.add_argument("--profile-dir", help="Custom Chrome user-data-dir path.")
+    lk_fill.add_argument(
+        "--port",
+        type=int,
+        default=LAPORKERMA_DEBUG_PORT,
+        help=f"Remote debugging port to attach to persistent Chrome (default: {LAPORKERMA_DEBUG_PORT}).",
+    )
     lk_fill.add_argument("--data-dir", help="Local directory containing TSV files.")
 
     lk_done = lk_sub.add_parser(
@@ -316,6 +357,41 @@ def _handle_drive(args: argparse.Namespace) -> None:
         print(f"ID   : {uploaded.get('id', '')}")
         print(f"Name : {uploaded.get('name', '')}")
         print(f"Link : {uploaded.get('webViewLink', '')}")
+    elif args.drive_command == "find-spkse":
+        if args.all_drive:
+            folder_ids = None
+            mime_types = None
+        else:
+            folder_ids = args.folder_id or [
+                DRIVE_SPKSE_2026_FOLDER_ID,
+                DRIVE_SPKSE_FOLDER_ID,
+            ]
+            mime_types = [
+                _GOOGLE_DOC_MIME,
+                "application/pdf",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ]
+        matches = client.search_fulltext(
+            args.terms,
+            folder_ids=folder_ids,
+            mime_types=mime_types,
+            page_size=args.limit,
+        )
+        if not matches:
+            print("No matching files found.")
+            return
+
+        total_terms = len({t.strip().lower() for t in args.terms if t.strip()})
+        print(f"{'SCORE':<7} {'NAME':<42} {'ID':<46} {'MATCHED':<32} LINK")
+        print("-" * 165)
+        for item in matches:
+            matched_terms = item.get("matched_terms", [])
+            score = f"{len(matched_terms)}/{total_terms}"
+            name = (item.get("name") or "")[:40]
+            file_id = item.get("id") or ""
+            matched = ", ".join(matched_terms)[:30]
+            link = item.get("webViewLink") or ""
+            print(f"{score:<7} {name:<42} {file_id:<46} {matched:<32} {link}")
 
 
 def _handle_check(args: argparse.Namespace) -> None:
@@ -505,15 +581,15 @@ def _handle_laporkerma(args: argparse.Namespace) -> None:
         print(f"Link Laporan Kegiatan: {rec['Link_Laporan_Kegiatan'] or '-'}")
     elif cmd == "login":
         profile_dir = Path(args.profile_dir) if args.profile_dir else None
-        bot = LaporKermaBot(user_data_dir=profile_dir)
-        bot.open_browser_for_manual_login()
+        bot = LaporKermaBot(user_data_dir=profile_dir, debug_port=args.port)
+        bot.launch_persistent_browser()
     elif cmd == "fill":
         rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
         profile_dir = Path(args.profile_dir) if args.profile_dir else None
-        bot = LaporKermaBot(user_data_dir=profile_dir)
+        bot = LaporKermaBot(user_data_dir=profile_dir, debug_port=args.port)
         ok = bot.fill_record(
             rec,
-            allow_add_mitra=not args.no_add_mitra,
+            allow_add_mitra=args.add_mitra,
             username=args.username or LAPORKERMA_USERNAME,
             password=args.password or LAPORKERMA_PASSWORD,
         )

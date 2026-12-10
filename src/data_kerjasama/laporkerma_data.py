@@ -88,8 +88,16 @@ def _select_first_output(
     if not candidates:
         return "", "", ""
 
-    with_ket = [c for c in candidates if c.get("keterangan", "").strip()]
-    chosen = with_ket[0] if with_ket else candidates[0]
+    priority = [
+        c
+        for c in candidates
+        if c.get("output", "").strip().lower() in {"karya ilmiah", "karya terapan"}
+    ]
+    if priority:
+        chosen = priority[0]
+    else:
+        with_ket = [c for c in candidates if c.get("keterangan", "").strip()]
+        chosen = with_ket[0] if with_ket else candidates[0]
     luaran_text = (
         chosen.get("keterangan", "").strip() or chosen.get("output", "").strip()
     )
@@ -433,7 +441,7 @@ def mark_laporkerma_status(
     if not updated:
         raise RuntimeError(f"Failed to update row '{doc_id}' in Google Sheet.")
 
-    pull_res = pull_all_tables(folder_id=target_folder, data_dir=data_dir)
+    pull_res = pull_all_tables(folder_id=target_folder, data_dir=data_dir, force=True)
     push_res = push_all_tables(
         data_dir=data_dir, tables=["T_dokumen_kerjasama"]
     )

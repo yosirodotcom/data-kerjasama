@@ -139,21 +139,38 @@ class SheetsClient:
     ) -> bool:
         """Find the row matching row_id in the 'id' column and update it in place."""
         title = sheet_name or self.get_first_sheet_title(spreadsheet_id)
-        headers, rows = self.read_table(spreadsheet_id, sheet_name=title)
-        if "id" not in headers:
+        escaped = title.replace("'", "''")
+        formatted = (
+            self._service.spreadsheets()
+            .values()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                range=f"'{escaped}'",
+                valueRenderOption="FORMATTED_VALUE",
+            )
+            .execute()
+        )
+        values: list[list[Any]] = formatted.get("values", [])
+        if not values:
+            return False
+
+        raw_headers = [str(cell).strip() for cell in values[0]]
+        while raw_headers and raw_headers[-1] == "":
+            raw_headers.pop()
+        if "id" not in raw_headers:
             raise ValueError(f"Spreadsheet {spreadsheet_id} has no 'id' column.")
-        id_col_idx = headers.index("id")
+        id_col_idx = raw_headers.index("id")
+        target_id = row_id.strip()
 
         target_row_num: int | None = None
-        for idx, row in enumerate(rows, start=2):
-            if id_col_idx < len(row) and row[id_col_idx] == row_id:
+        for idx, raw_row in enumerate(values[1:], start=2):
+            if id_col_idx < len(raw_row) and str(raw_row[id_col_idx]).strip() == target_id:
                 target_row_num = idx
                 break
 
         if target_row_num is None:
             return False
 
-        escaped = title.replace("'", "''")
         (
             self._service.spreadsheets()
             .values()
