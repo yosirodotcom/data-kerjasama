@@ -10,11 +10,14 @@ from typing import Any, Sequence
 
 import polars as pl
 
-from data_kerjasama.config import DATA_DIR
+from data_kerjasama.config import DATA_DIR, DRIVE_T_MITRA_IMAGES_FOLDER_ID
+from data_kerjasama.drive_client import DriveClient
 from data_kerjasama.firebase_client import batch_sync_collection, get_firestore_client
 from data_kerjasama.schema import BOOL_COLUMNS, FLOAT_COLUMNS, INT_COLUMNS, TABLES
 
 _FIRESTORE_STATE_FILENAME = ".firestore_sync_state.json"
+_MITRA_LOGO_PREFIX = "T_mitra_Images/"
+_DRIVE_IMAGE_URL_TEMPLATE = "https://lh3.googleusercontent.com/d/{file_id}"
 
 
 def _parse_int(raw: str) -> int | str:
@@ -86,6 +89,17 @@ def _save_state(path: Path, state: dict[str, dict[str, str]]) -> None:
     path.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
 
 
+def _resolve_mitra_logo(logo: Any, logo_map: dict[str, str]) -> Any:
+    """Resolve a T_mitra logo path (T_mitra_Images/<file>) to a lh3 Drive URL."""
+    if not isinstance(logo, str) or not logo.startswith(_MITRA_LOGO_PREFIX):
+        return logo
+    filename = logo[len(_MITRA_LOGO_PREFIX) :]
+    file_id = logo_map.get(filename)
+    if not file_id:
+        return logo
+    return _DRIVE_IMAGE_URL_TEMPLATE.format(file_id=file_id)
+
+
 def push_all_tables(
     data_dir: Path | None = None,
     tables: Sequence[str] | None = None,
@@ -101,6 +115,11 @@ def push_all_tables(
     state_path = target_dir / _FIRESTORE_STATE_FILENAME
     state = _load_state(state_path)
     db = get_firestore_client()
+    mitra_logo_map = (
+        DriveClient().list_folder_file_ids(DRIVE_T_MITRA_IMAGES_FOLDER_ID)
+        if "T_mitra" in selected_tables
+        else {}
+    )
 
     summaries: list[dict[str, Any]] = []
     for table_name in selected_tables:
@@ -123,6 +142,8 @@ def push_all_tables(
                 continue
 
             doc = _row_to_document(table_name, row)
+            if table_name == "T_mitra":
+                doc["logo"] = _resolve_mitra_logo(doc.get("logo"), mitra_logo_map)
             doc_hash = _hash_doc(doc)
             current_hashes[doc_id] = doc_hash
             if force or prev_hashes.get(doc_id) != doc_hash:

@@ -231,3 +231,6 @@ data/
 
 # Extraction staging & downloads
 staging/
+
+# LaporKerma automation
+chrome_profile/

@@ -67,6 +67,34 @@ class DriveClient:
         )
         return response.get("files", [])
 
+    def list_folder_file_ids(self, folder_id: str) -> dict[str, str]:
+        """Return a mapping of filename -> file_id for all non-trashed files in folder_id."""
+        file_ids: dict[str, str] = {}
+        page_token: str | None = None
+        query = f"'{folder_id}' in parents and trashed = false"
+
+        while True:
+            response = (
+                self._service.files()
+                .list(
+                    q=query,
+                    pageSize=1000,
+                    fields="nextPageToken, files(id, name)",
+                    pageToken=page_token,
+                )
+                .execute()
+            )
+            for item in response.get("files", []):
+                name = item.get("name")
+                file_id = item.get("id")
+                if name and file_id:
+                    file_ids[name] = file_id
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+
+        return file_ids
+
     def get_file_metadata(self, file_id: str) -> dict[str, Any]:
         """Fetch metadata for a single Drive file by ID."""
         return (

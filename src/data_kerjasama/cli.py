@@ -14,9 +14,21 @@ from data_kerjasama.checks import (
     get_categorical_values,
     get_mitra_history,
 )
-from data_kerjasama.config import DRIVE_DOCS_2026_SCANS_FOLDER_ID, STAGING_DIR
+from data_kerjasama.config import (
+    DRIVE_DOCS_2026_SCANS_FOLDER_ID,
+    LAPORKERMA_PASSWORD,
+    LAPORKERMA_USERNAME,
+    STAGING_DIR,
+)
+from data_kerjasama.dates import format_date_id
 from data_kerjasama.drive_client import DriveClient, parse_file_id
 from data_kerjasama.firestore_sync import push_all_tables
+from data_kerjasama.laporkerma_bot import LaporKermaBot
+from data_kerjasama.laporkerma_data import (
+    get_laporkerma_doc,
+    load_laporkerma_records,
+    mark_laporkerma_status,
+)
 from data_kerjasama.staging import apply_staging, validate_staging
 from data_kerjasama.tsv_sync import pull_all_tables
 
@@ -155,6 +167,64 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Validate and preview planned operations without writing.",
     )
+
+    lk_parser = subparsers.add_parser(
+        "laporkerma", help="LaporKerma queue inspection, form filling, and status sync."
+    )
+    lk_sub = lk_parser.add_subparsers(dest="laporkerma_command", required=True)
+
+    lk_list = lk_sub.add_parser(
+        "list", help="List cooperation documents pending LaporKerma reporting."
+    )
+    lk_list.add_argument(
+        "--include-empty",
+        action="store_true",
+        help="Include rows with empty/FALSE/0 status_laporkerma.",
+    )
+    lk_list.add_argument(
+        "--min-year",
+        type=int,
+        help="Optional minimum tanggal_penetapan year (used with --include-empty).",
+    )
+    lk_list.add_argument("--data-dir", help="Local directory containing TSV files.")
+
+    lk_show = lk_sub.add_parser(
+        "show", help="Show mapped LaporKerma form fields for one document."
+    )
+    lk_show.add_argument("doc_id", help="Document ID (or prefix / exact Nomor_Dokumen).")
+    lk_show.add_argument("--data-dir", help="Local directory containing TSV files.")
+
+    lk_login = lk_sub.add_parser(
+        "login", help="Open Chrome bot profile on LaporKerma login page for manual login."
+    )
+    lk_login.add_argument("--profile-dir", help="Custom Chrome user-data-dir path.")
+
+    lk_fill = lk_sub.add_parser(
+        "fill", help="Download Drive PDF and auto-fill LaporKerma form in Chrome."
+    )
+    lk_fill.add_argument("doc_id", help="Document ID (or prefix / exact Nomor_Dokumen).")
+    lk_fill.add_argument(
+        "--no-add-mitra",
+        action="store_true",
+        help="Disable auto-adding missing partners via LaporKerma modal.",
+    )
+    lk_fill.add_argument("--username", help="Optional LaporKerma username.")
+    lk_fill.add_argument("--password", help="Optional LaporKerma password.")
+    lk_fill.add_argument("--profile-dir", help="Custom Chrome user-data-dir path.")
+    lk_fill.add_argument("--data-dir", help="Local directory containing TSV files.")
+
+    lk_done = lk_sub.add_parser(
+        "mark-done",
+        help="Update status_laporkerma across Google Sheets, local TSV, and Firestore.",
+    )
+    lk_done.add_argument("doc_id", help="Document ID (or prefix / exact Nomor_Dokumen).")
+    lk_done.add_argument(
+        "--status",
+        default="SUDAH",
+        help="Target status_laporkerma value (default: SUDAH).",
+    )
+    lk_done.add_argument("--folder-id", help="Drive folder ID containing Sheets.")
+    lk_done.add_argument("--data-dir", help="Local directory containing TSV files.")
 
     return parser
 
@@ -358,6 +428,115 @@ def _handle_staging(args: argparse.Namespace) -> None:
         _print_push_summary(res["push"])
 
 
+def _handle_laporkerma(args: argparse.Namespace) -> None:
+    cmd = args.laporkerma_command
+    data_dir = Path(args.data_dir) if getattr(args, "data_dir", None) else None
+
+    if cmd == "list":
+        records = load_laporkerma_records(
+            data_dir=data_dir,
+            include_empty=args.include_empty,
+            min_year=args.min_year,
+        )
+        if not records:
+            print("Tidak ada dokumen dengan status LaporKerma pending.")
+            return
+        print(
+            f"{'ID':<10} {'JENIS':<20} {'TGL MULAI':<12} {'NOMOR':<30} {'PDF':<4} MITRA"
+        )
+        print("-" * 115)
+        for rec in records:
+            tgl = format_date_id(rec["Tanggal_Mulai_ISO"]) or "-"
+            pdf_flag = "OK" if rec["link_dokumen"] else "-"
+            jenis = rec["Jenis_Dokumen_Kerja_Sama"][:18]
+            nomor = rec["Nomor_Dokumen"][:28]
+            print(
+                f"{rec['doc_id']:<10} {jenis:<20} {tgl:<12} {nomor:<30} {pdf_flag:<4} {rec['Mitra']}"
+            )
+        print(f"\nTotal: {len(records)} dokumen.")
+    elif cmd == "show":
+        rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
+        print(f"ID                   : {rec['doc_id']}")
+        print(f"Status LaporKerma    : {rec['status_laporkerma'] or '(kosong)'}")
+        print(f"Status Aktif         : {rec['Status']}")
+        print(f"Jenis Dokumen        : {rec['Jenis_Dokumen_Kerja_Sama']}")
+        print(f"Nomor Dokumen        : {rec['Nomor_Dokumen']}")
+        print(f"Dasar MoU            : {rec['MOU'] or '-'}")
+        print(f"Judul LaporKerma     : {rec['Judul_Kerja_Sama']}")
+        print(f"Deskripsi            : {rec['Deskripsi'] or '-'}")
+        print(
+            f"Tanggal Penetapan    : {format_date_id(rec['Tanggal_Penetapan_ISO']) or '-'}"
+        )
+        print(
+            f"Tanggal Mulai - Akhir: {format_date_id(rec['Tanggal_Mulai_ISO']) or '-'} s.d. "
+            f"{format_date_id(rec['Tanggal_Berakhir_ISO']) or '-'}"
+        )
+        print(f"Link Dokumen (Drive) : {rec['link_dokumen'] or '-'}")
+        print(
+            f"Penandatangan POLNEP : {rec['Nama_Penandatangan_Polnep'] or '-'} "
+            f"({rec['Jabatan_Penandatangan_Polnep'] or '-'})"
+        )
+        print(
+            f"PIC POLNEP           : {rec['PIC_Polnep'] or '-'} "
+            f"({rec['Jabatan_PIC_Polnep'] or '-'})"
+        )
+        print(
+            f"Unit Pelaksana       : {', '.join(rec['Unit_Pelaksana']) if rec['Unit_Pelaksana'] else '-'}"
+        )
+        for i, m in enumerate(rec["Mitra_List"], start=1):
+            print(
+                f"Mitra {i}              : {m['nama']} | Klasifikasi={m['klasifikasi'] or '-'} | Negara={m['negara'] or '-'}"
+            )
+            print(
+                f"  TTD Mitra          : {m['ttd_nama'] or '-'} ({m['ttd_jabatan'] or '-'})"
+            )
+            print(
+                f"  PIC Mitra          : {m['pic_nama'] or '-'} ({m['pic_jabatan'] or '-'})"
+            )
+        print(f"Bentuk Kegiatan      : {rec['Kegiatan'] or '-'}")
+        print(
+            f"Nilai Kontrak/Angg/Inc: {rec['Nilai_Kontrak'] or '-'} / {rec['alokasi_anggaran'] or '-'} / {rec['income_generate'] or '-'}"
+        )
+        print(f"Sasaran              : {rec['Sasaran'] or '-'}")
+        print(f"Indikator Kinerja    : {rec['Indikator_Kinerja'] or '-'}")
+        print(
+            f"Luaran               : {rec['Luaran_Jumlah'] or '-'} {rec['Luaran_Satuan'] or ''} - {rec['Luaran'] or '-'}"
+        )
+        print(f"Link Laporan Kegiatan: {rec['Link_Laporan_Kegiatan'] or '-'}")
+    elif cmd == "login":
+        profile_dir = Path(args.profile_dir) if args.profile_dir else None
+        bot = LaporKermaBot(user_data_dir=profile_dir)
+        bot.open_browser_for_manual_login()
+    elif cmd == "fill":
+        rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
+        profile_dir = Path(args.profile_dir) if args.profile_dir else None
+        bot = LaporKermaBot(user_data_dir=profile_dir)
+        ok = bot.fill_record(
+            rec,
+            allow_add_mitra=not args.no_add_mitra,
+            username=args.username or LAPORKERMA_USERNAME,
+            password=args.password or LAPORKERMA_PASSWORD,
+        )
+        if not ok:
+            sys.exit(1)
+    elif cmd == "mark-done":
+        rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
+        res = mark_laporkerma_status(
+            rec["doc_id"],
+            status=args.status,
+            folder_id=args.folder_id,
+            data_dir=data_dir,
+        )
+        print(
+            f"[SHEETS] T_dokumen_kerjasama id={res['doc_id']} ({res['nomor_dokumen']}): "
+            f"status_laporkerma '{res['old_status']}' -> '{res['new_status']}'"
+        )
+        print("\n[1/2] Google Sheets -> Local TSV:")
+        _print_pull_summary(res["pull"])
+        print("\n[2/2] Local TSV -> Cloud Firestore:")
+        _print_push_summary(res["push"])
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse CLI arguments and dispatch commands."""
     parser = _build_parser()
@@ -401,6 +580,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         _handle_check(args)
     elif args.command == "staging":
         _handle_staging(args)
+    elif args.command == "laporkerma":
+        _handle_laporkerma(args)
 
 
 if __name__ == "__main__":

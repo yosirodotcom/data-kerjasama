@@ -130,3 +130,4 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
   - `.venv\Scripts\python.exe -m data_kerjasama.cli drive upload <local_path>` (Upload file to Drive, default `2026/Scans`)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli check categories|mitra|person` (Inspect reference enums, mitra history, and person affiliations)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli staging validate|apply <md_path>` (Validate and apply Markdown staging to Drive, Sheets, TSV, and Firestore)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma list|show|login|fill|mark-done` (Otomasi pelaporan dokumen ke portal LaporKerma & update status ke Sheets, TSV, Firestore)
