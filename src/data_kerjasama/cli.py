@@ -252,6 +252,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default=LAPORKERMA_DEBUG_PORT,
         help=f"Remote debugging port to attach to persistent Chrome (default: {LAPORKERMA_DEBUG_PORT}).",
     )
+    lk_fill.add_argument(
+        "--no-wait-save",
+        action="store_true",
+        help="Return immediately after filling without waiting for Save redirect.",
+    )
+    lk_fill.add_argument(
+        "--save-timeout",
+        type=int,
+        default=900,
+        help="Timeout in seconds while waiting for manual Save in Chrome (default: 900).",
+    )
+    lk_fill.add_argument("--folder-id", help="Drive folder ID containing Sheets.")
     lk_fill.add_argument("--data-dir", help="Local directory containing TSV files.")
 
     lk_done = lk_sub.add_parser(
@@ -266,6 +278,34 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     lk_done.add_argument("--folder-id", help="Drive folder ID containing Sheets.")
     lk_done.add_argument("--data-dir", help="Local directory containing TSV files.")
+
+    lk_add_mitra = lk_sub.add_parser(
+        "add-mitra",
+        help="Add missing partners on the currently open Chrome form and wait for Save.",
+    )
+    lk_add_mitra.add_argument(
+        "doc_id", help="Document ID (or prefix / exact Nomor_Dokumen)."
+    )
+    lk_add_mitra.add_argument("--profile-dir", help="Custom Chrome user-data-dir path.")
+    lk_add_mitra.add_argument(
+        "--port",
+        type=int,
+        default=LAPORKERMA_DEBUG_PORT,
+        help=f"Remote debugging port to attach to persistent Chrome (default: {LAPORKERMA_DEBUG_PORT}).",
+    )
+    lk_add_mitra.add_argument(
+        "--no-wait-save",
+        action="store_true",
+        help="Return immediately after adding mitra without waiting for Save redirect.",
+    )
+    lk_add_mitra.add_argument(
+        "--save-timeout",
+        type=int,
+        default=900,
+        help="Timeout in seconds while waiting for manual Save in Chrome (default: 900).",
+    )
+    lk_add_mitra.add_argument("--folder-id", help="Drive folder ID containing Sheets.")
+    lk_add_mitra.add_argument("--data-dir", help="Local directory containing TSV files.")
 
     return parser
 
@@ -504,6 +544,29 @@ def _handle_staging(args: argparse.Namespace) -> None:
         _print_push_summary(res["push"])
 
 
+def _run_mark_done(
+    doc_id: str,
+    *,
+    status: str,
+    folder_id: str | None,
+    data_dir: Path | None,
+) -> None:
+    res = mark_laporkerma_status(
+        doc_id,
+        status=status,
+        folder_id=folder_id,
+        data_dir=data_dir,
+    )
+    print(
+        f"[SHEETS] T_dokumen_kerjasama id={res['doc_id']} ({res['nomor_dokumen']}): "
+        f"status_laporkerma '{res['old_status']}' -> '{res['new_status']}'"
+    )
+    print("\n[1/2] Google Sheets -> Local TSV:")
+    _print_pull_summary(res["pull"])
+    print("\n[2/2] Local TSV -> Cloud Firestore:")
+    _print_push_summary(res["push"])
+
+
 def _handle_laporkerma(args: argparse.Namespace) -> None:
     cmd = args.laporkerma_command
     data_dir = Path(args.data_dir) if getattr(args, "data_dir", None) else None
@@ -587,30 +650,51 @@ def _handle_laporkerma(args: argparse.Namespace) -> None:
         rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
         profile_dir = Path(args.profile_dir) if args.profile_dir else None
         bot = LaporKermaBot(user_data_dir=profile_dir, debug_port=args.port)
+        wait_for_save = not args.no_wait_save
         ok = bot.fill_record(
             rec,
             allow_add_mitra=args.add_mitra,
             username=args.username or LAPORKERMA_USERNAME,
             password=args.password or LAPORKERMA_PASSWORD,
+            wait_for_save=wait_for_save,
+            save_timeout=args.save_timeout,
+        )
+        if not ok:
+            sys.exit(2 if bot.last_missing_mitras else 1)
+        if wait_for_save:
+            _run_mark_done(
+                rec["doc_id"],
+                status="SUDAH",
+                folder_id=args.folder_id,
+                data_dir=data_dir,
+            )
+    elif cmd == "add-mitra":
+        rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
+        profile_dir = Path(args.profile_dir) if args.profile_dir else None
+        bot = LaporKermaBot(user_data_dir=profile_dir, debug_port=args.port)
+        wait_for_save = not args.no_wait_save
+        ok = bot.add_missing_mitras_on_current_form(
+            rec,
+            wait_for_save=wait_for_save,
+            save_timeout=args.save_timeout,
         )
         if not ok:
             sys.exit(1)
+        if wait_for_save:
+            _run_mark_done(
+                rec["doc_id"],
+                status="SUDAH",
+                folder_id=args.folder_id,
+                data_dir=data_dir,
+            )
     elif cmd == "mark-done":
         rec = get_laporkerma_doc(args.doc_id, data_dir=data_dir)
-        res = mark_laporkerma_status(
+        _run_mark_done(
             rec["doc_id"],
             status=args.status,
             folder_id=args.folder_id,
             data_dir=data_dir,
         )
-        print(
-            f"[SHEETS] T_dokumen_kerjasama id={res['doc_id']} ({res['nomor_dokumen']}): "
-            f"status_laporkerma '{res['old_status']}' -> '{res['new_status']}'"
-        )
-        print("\n[1/2] Google Sheets -> Local TSV:")
-        _print_pull_summary(res["pull"])
-        print("\n[2/2] Local TSV -> Cloud Firestore:")
-        _print_push_summary(res["push"])
 
 
 def main(argv: Sequence[str] | None = None) -> None:

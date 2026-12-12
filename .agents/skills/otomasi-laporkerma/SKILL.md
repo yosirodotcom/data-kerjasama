@@ -26,20 +26,24 @@ Alur standar setiap kali pengguna meminta cek antrean atau pengisian data ke por
 3. **Sesi Chrome Persisten & Pengisian Form Satu per Satu:**
    - Jika perlu memeriksa kelengkapan field sebelum mengisi, jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma show <doc_id>`.
    - **Buka Chrome persisten (1x di awal sesi):** Jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma login` sebagai background daemon (`IsDaemon: true`) agar Chrome terbuka di port debug `9222` menggunakan profil `chrome_profile/`. Minta pengguna login manual sekali di jendela Chrome tersebut dan **jangan tutup jendelanya** agar bisa dipakai berulang untuk dokumen berikutnya tanpa login ulang.
-   - **Isi form:** Jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma fill <doc_id>`. Bot otomatis menempel ke Chrome persisten pada port `9222`, mengisi form di jendela tersebut, lalu selesai tanpa menutup Chrome. Secara default `laporkerma fill` **tidak** menambahkan mitra baru bila autofill Select2 mitra tidak menemukan data; hanya tambahkan flag `--add-mitra` jika pengguna meminta secara eksplisit di prompt.
+   - **Isi form & deteksi simpan otomatis:** Jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma fill <doc_id>` dengan `NotificationTimeoutSeconds: 900`. Bot otomatis menempel ke Chrome persisten pada port `9222`, mengisi form di jendela tersebut tanpa menutup Chrome, lalu memantau redirect URL dari `/kerma/kerma/form` ke `/kerma/kerma` setelah pengguna mengklik **Simpan**. Secara default `laporkerma fill` **tidak** menambahkan mitra baru bila autofill Select2 mitra tidak menemukan data; hanya tambahkan flag `--add-mitra` jika pengguna meminta secara eksplisit di prompt.
    - Jika Chrome belum login saat `fill` dijalankan pada jendela baru, bot juga menunggu login manual langsung di Chrome tersebut.
+   - **Jika mitra belum terdaftar (`exit code 2` / `[MITRA_NOT_FOUND]`):** bot otomatis berhenti tanpa menunggu Simpan sambil membiarkan form tetap terbuka di Chrome. **Langsung tawarkan** kepada pengguna di chat apakah ingin menambahkan mitra yang belum terdaftar tersebut sekarang juga. Jika pengguna setuju, jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma add-mitra <doc_id>` (`NotificationTimeoutSeconds: 900`) pada form Chrome yang sedang terbuka (tanpa mengisi ulang dari awal), yang otomatis menambahkan mitra, memilihnya di Select2, menunggu Simpan, mengunggah Laporan Kegiatan bila ada, lalu menjalankan `mark-done`.
+   - Setelah log menunjukkan `Pengisian form selesai ...` / `Menunggu Anda mengklik Simpan di Chrome`, sampaikan singkat ke pengguna bahwa form sudah terisi (beserta catatan field yang perlu dicek/dilengkapi bila ada), minta pengguna memeriksa dan langsung klik **Simpan** di Chrome tanpa perlu konfirmasi ulang di chat, lalu hentikan turn untuk menunggu notifikasi selesai dari task latar belakang.
 
-4. **Reviu Manual & Simpan di Portal LaporKerma:**
-   - `laporkerma fill` **tidak** menekan tombol Simpan/Submit secara otomatis.
-   - Setelah form terisi, ingatkan pengguna untuk:
-     1. Memeriksa kembali isian form (serta mengunggah laporan kegiatan dari Drive bila diperlukan).
+4. **Reviu Manual, Simpan & Unggah Laporan Kegiatan Otomatis:**
+   - `laporkerma fill` **tidak** menekan tombol Simpan/Submit dokumen utama secara otomatis.
+   - Pengguna cukup:
+     1. Memeriksa kembali isian form dokumen utama.
      2. Mengklik **Simpan** langsung di jendela Chrome.
      3. Membiarkan jendela Chrome tetap terbuka jika masih ingin lanjut ke dokumen berikutnya (hanya tutup Chrome bila seluruh sesi pelaporan hari ini sudah selesai).
-     4. Memberi konfirmasi di chat bahwa dokumen sudah berhasil disimpan di portal LaporKerma.
+   - Pengguna **tidak perlu lagi memberi konfirmasi manual** di chat:
+     - Jika setelah klik **Simpan** muncul peringatan merah gagal simpan (`.alert-danger`, misalnya *"Instansi Pihak 1# tidak teridentifikasi."*), bot otomatis mendeteksi `[SAVE_ERROR]` dan mengisi ulang form secara otomatis dari awal (maksimal 2 kali percobaan ulang).
+     - Begitu redirect `/kerma/kerma` terdeteksi (`[SAVED]`):
+     - Bot otomatis mengecek apakah terdapat PDF **Laporan Kegiatan** di Google Drive (`T_kegiatan.link_laporan_kegiatan` atau folder `1ikFfGdzcrjMEGsenWXG7g5sqONQqo-R9`). Jika ditemukan, bot otomatis mengklik tombol **Detail** pada baris ke-1 tabel `/kerma/kerma`, mengunggah file ke panel `LAPORAN` tab `Upload`, dan menekan **Simpan** (`[LAPORAN_SAVED]`). Jika tidak ada laporan kegiatan di Drive, langkah ini otomatis dilewati.
+     - Setelah itu, `laporkerma fill` otomatis menjalankan pembaruan `status_laporkerma = SUDAH` ke **Google Sheets**, **TSV lokal (`data/*.tsv`)**, dan **Cloud Firestore**.
 
-5. **Pembaruan Status di Semua Tempat (WAJIB setelah konfirmasi):**
-   - Setelah pengguna mengonfirmasi dokumen sudah disimpan di LaporKerma, jalankan:
-     `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma mark-done <doc_id>`
-   - Perintah ini memperbarui `T_dokumen_kerjasama.status_laporkerma` menjadi `SUDAH` di **Google Sheets**, menarik ulang ke **TSV lokal (`data/*.tsv`)**, dan mendorong perubahan ke **Cloud Firestore**.
-   - **Sinkronisasi Notion:** Setelah `laporkerma mark-done` berhasil, cari task mitra terkait di Notion DB `Dokumen Kerja Sama` (`collection://33dafa17-6e51-8045-810e-000b7c60a715`), lalu centang `LaporKerma = "__YES__"` (dan `LapKerma Keg. = "__YES__"` bila laporan kegiatan di LaporKerma juga telah diunggah). Jika hasil pencarian ambigu atau tidak ditemukan, laporkan ke pengguna sebelum mengubah.
+5. **Sinkronisasi Notion & Tampilkan Antrean Terbaru (WAJIB setelah `[SAVED]`):**
+   - Begitu task `laporkerma fill` selesai dengan status tersimpan (`[SAVED]`), langsung cari task mitra terkait di Notion DB `Dokumen Kerja Sama` (`collection://33dafa17-6e51-8045-810e-000b7c60a715`), lalu centang `LaporKerma = "__YES__"` (dan `LapKerma Keg. = "__YES__"` bila log menunjukkan `[LAPORAN_SAVED]` atau laporan kegiatan di LaporKerma juga telah diunggah). Jika hasil pencarian ambigu atau tidak ditemukan, laporkan ke pengguna sebelum mengubah.
+   - Cadangan: jika `--no-wait-save` dipakai atau batas waktu tunggu simpan (`--save-timeout`) tercapai padahal pengguna sudah menyimpan, jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma mark-done <doc_id>`.
    - Laporkan ringkasan hasil sinkronisasi, jalankan ulang `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma list`, tampilkan kembali **tabel Markdown terbaru** daftar dokumen yang masih berstatus `BELUM` (dengan format tanggal `dd-MMM-YYYY`) agar pengguna tidak perlu menggulir ke atas, lalu tanyakan dokumen mana yang ingin diisikan berikutnya.

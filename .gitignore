@@ -234,3 +234,7 @@ staging/
 
 # LaporKerma automation
 chrome_profile/
+
+# Exports
+exports/
+

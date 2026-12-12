@@ -24,6 +24,7 @@ from selenium.webdriver.support.ui import Select, WebDriverWait
 from webdriver_manager.chrome import ChromeDriverManager
 
 from data_kerjasama.config import (
+    DRIVE_LAPORAN_KEGIATAN_FOLDER_ID,
     LAPORKERMA_CHROME_PROFILE_DIR,
     LAPORKERMA_DEBUG_PORT,
     LAPORKERMA_TEMP_DIR,
@@ -181,6 +182,7 @@ class LaporKermaBot:
         self.debug_port = debug_port
         self._attached_to_existing = False
         self.log_callback = log_callback
+        self.last_missing_mitras: list[str] = []
 
     def log(self, message: str) -> None:
         if self.log_callback:
@@ -331,6 +333,25 @@ class LaporKermaBot:
                 self.log(f"Gagal menyiapkan Chrome driver: {exc}")
             raise
 
+    def _download_drive_file(
+        self, file_id: str, drive_client: DriveClient, *, label: str = "PDF"
+    ) -> Path:
+        """Download or export a Drive file by ID into temp_dir."""
+        meta = drive_client.get_file_metadata(file_id)
+        name = _sanitize_pdf_filename(meta.get("name") or file_id, file_id)
+        mime = meta.get("mimeType") or ""
+        dest = self.temp_dir / name
+
+        self.log(f"Mengunduh {label} dari link Drive ({file_id}): {name}")
+        if mime == _GOOGLE_DOC_MIME:
+            data = drive_client.export_google_doc(
+                file_id, mime_type="application/pdf"
+            )
+            dest.write_bytes(data)
+        else:
+            drive_client.download_file(file_id, dest)
+        return dest
+
     def resolve_and_download_pdf(
         self, record: dict[str, Any], drive_client: DriveClient
     ) -> Path | None:
@@ -344,20 +365,7 @@ class LaporKermaBot:
         if link_dokumen:
             try:
                 file_id = parse_file_id(link_dokumen)
-                meta = drive_client.get_file_metadata(file_id)
-                name = _sanitize_pdf_filename(meta.get("name") or file_id, file_id)
-                mime = meta.get("mimeType") or ""
-                dest = self.temp_dir / name
-
-                self.log(f"Mengunduh PDF dari link Drive ({file_id}): {name}")
-                if mime == _GOOGLE_DOC_MIME:
-                    data = drive_client.export_google_doc(
-                        file_id, mime_type="application/pdf"
-                    )
-                    dest.write_bytes(data)
-                else:
-                    drive_client.download_file(file_id, dest)
-                return dest
+                return self._download_drive_file(file_id, drive_client, label="PDF")
             except Exception as exc:
                 self.log(
                     f"Gagal mengunduh dari link_dokumen ({link_dokumen}): {exc}. "
@@ -398,6 +406,206 @@ class LaporKermaBot:
         )
         drive_client.download_file(chosen_id, dest)
         return dest
+
+    def resolve_and_download_laporan_pdf(
+        self, record: dict[str, Any], drive_client: DriveClient
+    ) -> Path | None:
+        """Download activity report PDF from T_kegiatan link or Drive Laporan folder."""
+        self.temp_dir.mkdir(parents=True, exist_ok=True)
+
+        link_laporan = str(record.get("Link_Laporan_Kegiatan", "")).strip()
+        if link_laporan:
+            try:
+                file_id = parse_file_id(link_laporan)
+                return self._download_drive_file(
+                    file_id, drive_client, label="PDF laporan kegiatan"
+                )
+            except Exception as exc:
+                self.log(
+                    f"Gagal mengunduh dari link_laporan_kegiatan ({link_laporan}): {exc}. "
+                    "Mencoba pencarian di folder Drive Laporan Kegiatan..."
+                )
+
+        nomor_dokumen = str(record.get("Nomor_Dokumen", "")).strip()
+        search_term = nomor_dokumen.split("/")[0].strip() if nomor_dokumen else ""
+        if not search_term:
+            self.log(
+                "Laporan kegiatan tidak ditemukan di Google Drive; unggah laporan kegiatan dilewati."
+            )
+            return None
+
+        year_match = re.search(r"\b(20\d{2})\b", nomor_dokumen)
+        doc_year = (
+            year_match.group(1)
+            if year_match
+            else str(record.get("Tanggal_Mulai_ISO", "")).strip()[:4]
+        )
+
+        root_folders = drive_client.list_files(
+            folder_id=DRIVE_LAPORAN_KEGIATAN_FOLDER_ID,
+            page_size=50,
+            query="mimeType = 'application/vnd.google-apps.folder'",
+        )
+        lap_folder = next(
+            (
+                f
+                for f in root_folders
+                if f.get("name", "").strip().lower() == "lap_kegiatan"
+            ),
+            None,
+        )
+        base_folder_id = (
+            lap_folder["id"] if lap_folder else DRIVE_LAPORAN_KEGIATAN_FOLDER_ID
+        )
+        subfolders = drive_client.list_files(
+            folder_id=base_folder_id,
+            page_size=50,
+            query="mimeType = 'application/vnd.google-apps.folder'",
+        )
+
+        target_folder_ids: list[str] = []
+        if doc_year:
+            for sf in subfolders:
+                if sf.get("name", "").strip() == doc_year:
+                    target_folder_ids.append(sf["id"])
+        for sf in subfolders:
+            if sf["id"] not in target_folder_ids:
+                target_folder_ids.append(sf["id"])
+        target_folder_ids.append(base_folder_id)
+
+        escaped_term = search_term.replace("'", "\\'")
+        query = (
+            f"name contains '{escaped_term}' and mimeType = 'application/pdf'"
+        )
+        pattern = re.compile(r"(^|[^\d])" + re.escape(search_term) + r"([^\d]|$)")
+
+        matched: list[dict[str, Any]] = []
+        for fid in target_folder_ids:
+            candidates = drive_client.list_files(
+                folder_id=fid, page_size=50, query=query
+            )
+            matched = [c for c in candidates if pattern.search(c.get("name", ""))]
+            if matched:
+                break
+
+        if not matched:
+            self.log(
+                "Laporan kegiatan tidak ditemukan di Google Drive; unggah laporan kegiatan dilewati."
+            )
+            return None
+
+        chosen = matched[0]
+        chosen_id = chosen["id"]
+        dest = self.temp_dir / _sanitize_pdf_filename(
+            f"lap_{chosen.get('name') or chosen_id}", chosen_id
+        )
+        self.log(
+            f"Mengunduh PDF laporan kegiatan dari Drive ({chosen_id}): {chosen.get('name', dest.name)}"
+        )
+        drive_client.download_file(chosen_id, dest)
+        return dest
+
+    def upload_laporan_kegiatan_after_save(
+        self, record: dict[str, Any], drive_client: DriveClient
+    ) -> bool:
+        """Open Detail of row 1 on /kerma/kerma and upload activity report if found."""
+        assert self.driver is not None
+        try:
+            self.log("Mengecek ketersediaan Laporan Kegiatan di Google Drive...")
+            downloaded = self.resolve_and_download_laporan_pdf(record, drive_client)
+            if not downloaded:
+                return False
+
+            processed = self.compress_pdf(downloaded)
+            final_size = processed.stat().st_size
+            if final_size > _MAX_PDF_BYTES:
+                self.log(
+                    f"Peringatan: Kompresi PDF laporan kegiatan masih melebihi 2 MB ({final_size / 1024 / 1024:.2f} MB); unggah dilewati."
+                )
+                return False
+
+            wait = WebDriverWait(self.driver, 15)
+            detail_btn = wait.until(
+                EC.element_to_be_clickable(
+                    (By.CSS_SELECTOR, "table tbody tr:first-child button.btn-detail")
+                )
+            )
+            before_handles = list(self.driver.window_handles)
+            self.driver.execute_script(
+                "arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});",
+                detail_btn,
+            )
+            time.sleep(0.3)
+            try:
+                detail_btn.click()
+            except Exception:
+                self.driver.execute_script("arguments[0].click();", detail_btn)
+
+            deadline = time.time() + 15
+            switched = False
+            while time.time() < deadline:
+                handles = list(self.driver.window_handles)
+                new_handles = [h for h in handles if h not in before_handles]
+                if new_handles:
+                    self.driver.switch_to.window(new_handles[-1])
+                    switched = True
+                    break
+                if "/kerma/kerma/detail/" in (self.driver.current_url or ""):
+                    switched = True
+                    break
+                time.sleep(0.3)
+
+            if not switched:
+                self.log(
+                    "Peringatan: Halaman detail LaporKerma tidak terbuka setelah klik Detail."
+                )
+                return False
+
+            wait.until(EC.presence_of_element_located((By.ID, "laporanPanel")))
+            time.sleep(0.5)
+
+            try:
+                dropzone_pane = self.driver.find_element(
+                    By.ID, "tabs-laporan-dropzone"
+                )
+                if "active" not in (dropzone_pane.get_attribute("class") or ""):
+                    upload_tab = self.driver.find_element(
+                        By.CSS_SELECTOR, "a[href='#tabs-laporan-dropzone']"
+                    )
+                    self.driver.execute_script("arguments[0].click();", upload_tab)
+                    time.sleep(0.5)
+            except Exception:
+                pass
+
+            if not self.upload_file(processed):
+                return False
+
+            time.sleep(2.0)
+            save_btn = wait.until(
+                EC.element_to_be_clickable(
+                    (By.CSS_SELECTOR, "#laporanPanel button.btn-save")
+                )
+            )
+            self.driver.execute_script(
+                "arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});",
+                save_btn,
+            )
+            time.sleep(0.3)
+            try:
+                save_btn.click()
+            except Exception:
+                self.driver.execute_script("arguments[0].click();", save_btn)
+
+            time.sleep(3.0)
+            self.log(
+                f"[LAPORAN_SAVED] Laporan kegiatan berhasil diunggah dan disimpan: {processed.name}"
+            )
+            return True
+        except Exception as exc:
+            self.log(
+                f"Peringatan: Gagal mengunggah laporan kegiatan secara otomatis ({exc})."
+            )
+            return False
 
     def compress_pdf(self, input_path: Path) -> Path:
         """Compress PDF with PyMuPDF until under 1.95 MB when needed."""
@@ -1077,14 +1285,67 @@ class LaporKermaBot:
             options = self.driver.find_elements(
                 By.CSS_SELECTOR, "li.select2-results__option"
             )
-            for opt in options:
-                if target_text.lower() in opt.text.lower():
-                    opt.click()
-                    self.log(f"Terpilih: {target_text}")
-                    return
+            target_norm = target_text.strip().lower()
+            exact = next(
+                (opt for opt in options if opt.text.strip().lower() == target_norm),
+                None,
+            )
+            chosen = exact or next(
+                (opt for opt in options if target_norm in opt.text.lower()),
+                None,
+            )
+            if chosen is not None:
+                chosen_label = chosen.text.strip()
+                chosen.click()
+                self.log(f"Terpilih: {chosen_label}")
+                return
             self.log(f"Opsi '{target_text}' tidak ditemukan.")
         except Exception as exc:
             self.log(f"Search & Click gagal untuk '{target_text}': {exc}")
+
+    def _dismiss_popup_ok(self, timeout: float = 6.0) -> bool:
+        """Accept a browser alert or click OK on SweetAlert/modal confirmation."""
+        assert self.driver is not None
+        deadline = time.time() + timeout
+        selectors = (
+            (By.CSS_SELECTOR, "button.swal2-confirm"),
+            (By.CSS_SELECTOR, ".sweet-alert button.confirm"),
+            (By.CSS_SELECTOR, "button.confirm"),
+            (
+                By.XPATH,
+                "//div[contains(@class,'swal') or contains(@class,'modal') or @role='dialog']"
+                "//button[normalize-space()='OK' or normalize-space()='Ok' or normalize-space()='Tutup']",
+            ),
+        )
+        while time.time() < deadline:
+            try:
+                alert = self.driver.switch_to.alert
+                alert_text = alert.text
+                alert.accept()
+                self.log(f"Menutup alert browser: {alert_text}")
+                time.sleep(0.5)
+                return True
+            except Exception:
+                pass
+
+            for by, locator in selectors:
+                try:
+                    for btn in self.driver.find_elements(by, locator):
+                        if btn.is_displayed():
+                            try:
+                                btn.click()
+                            except Exception:
+                                self.driver.execute_script("arguments[0].click();", btn)
+                            self.log(
+                                "Menutup popup konfirmasi (OK) setelah simpan mitra."
+                            )
+                            time.sleep(0.8)
+                            return True
+                except Exception:
+                    continue
+
+            time.sleep(0.4)
+        return False
 
     def add_new_mitra(self, mitra: dict[str, str]) -> None:
         """Open 'Add Mitra' modal and register a new partner in LaporKerma."""
@@ -1144,7 +1405,15 @@ class LaporKermaBot:
             )
             save_btn.click()
             self.log("Menyimpan Mitra baru...")
-            time.sleep(3.0)
+            time.sleep(1.0)
+            self._dismiss_popup_ok(timeout=6.0)
+            try:
+                WebDriverWait(self.driver, 3).until(
+                    EC.invisibility_of_element_located((By.ID, "mitraForm"))
+                )
+            except Exception:
+                pass
+            time.sleep(0.5)
         except Exception as exc:
             self.log(f"Alur Tambah Mitra gagal: {exc}")
 
@@ -1311,8 +1580,9 @@ class LaporKermaBot:
         if success:
             time.sleep(2.0)
 
-        clean_nilai = _clean_int_str(record.get("Nilai_Kontrak", "") or "0")
-        self.fill_element_by_partial_name("[nilai_kontrak]", clean_nilai)
+        clean_nilai = _clean_int_str(record.get("Nilai_Kontrak", ""))
+        if clean_nilai and clean_nilai != "0":
+            self.fill_element_by_partial_name("[nilai_kontrak]", clean_nilai)
 
         sasaran_val = record.get("Sasaran", "")
         if sasaran_val:
@@ -1354,6 +1624,103 @@ class LaporKermaBot:
             record.get("Luaran", ""),
         )
 
+    def wait_for_save(
+        self, *, timeout: int = 900, poll_interval: float = 1.5
+    ) -> str:
+        """Poll Chrome for Save redirect ('saved'), red form alert ('error'), or 'timeout'."""
+        assert self.driver is not None
+        self.log(
+            f"Menunggu Anda mengklik Simpan di Chrome (batas waktu {timeout // 60} menit)..."
+        )
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if not self.driver.window_handles:
+                    self.log("Jendela Chrome ditutup sebelum penyimpanan terdeteksi.")
+                    return "timeout"
+                raw_url = self.driver.current_url or ""
+            except Exception:
+                self.log(
+                    "Koneksi ke jendela Chrome terputus sebelum penyimpanan terdeteksi."
+                )
+                return "timeout"
+
+            clean_url = raw_url.split("?", 1)[0].rstrip("/")
+            if (
+                "laporankerma.kemdiktisaintek.go.id" in clean_url
+                and "/kerma/kerma/form" not in clean_url
+                and "auth/login" not in clean_url
+                and (
+                    clean_url.endswith("/kerma/kerma")
+                    or "/kerma/kerma/" in clean_url
+                )
+            ):
+                self.log(f"[SAVED] Penyimpanan form terdeteksi (URL: {raw_url}).")
+                return "saved"
+
+            if "/kerma/kerma/form" in clean_url:
+                try:
+                    alerts = self.driver.find_elements(
+                        By.CSS_SELECTOR, ".alert-danger, .alert-error"
+                    )
+                    messages: list[str] = []
+                    for alert in alerts:
+                        if not alert.is_displayed():
+                            continue
+                        text = (alert.text or "").replace("×", "").strip()
+                        text = " ".join(text.split())
+                        if text:
+                            messages.append(text)
+                    if messages:
+                        self.log(
+                            f"[SAVE_ERROR] Peringatan gagal simpan terdeteksi di LaporKerma: {' | '.join(messages)}"
+                        )
+                        return "error"
+                except Exception:
+                    pass
+
+            time.sleep(poll_interval)
+
+        self.log(
+            f"Batas waktu tunggu Simpan ({timeout} detik) tercapai. "
+            "Jalankan 'laporkerma mark-done <doc_id>' secara manual jika sudah disimpan."
+        )
+        return "timeout"
+
+    def _wait_save_and_handle_result(
+        self,
+        record: dict[str, Any],
+        client: DriveClient,
+        *,
+        allow_add_mitra: bool,
+        username: str,
+        password: str,
+        save_timeout: int,
+        retries_left: int,
+        cached_pdf_path: Path | None = None,
+    ) -> bool:
+        """Wait for Save and upload activity report or retry form fill on red alert error."""
+        status = self.wait_for_save(timeout=save_timeout)
+        if status == "saved":
+            self.upload_laporan_kegiatan_after_save(record, client)
+            return True
+        if status == "error" and retries_left > 0:
+            self.log(
+                f"Menjalankan ulang pengisian form secara otomatis setelah gagal simpan (sisa percobaan ulang: {retries_left})..."
+            )
+            return self.fill_record(
+                record,
+                allow_add_mitra=allow_add_mitra,
+                drive_client=client,
+                username=username,
+                password=password,
+                wait_for_save=True,
+                save_timeout=save_timeout,
+                _error_retries_left=retries_left - 1,
+                cached_pdf_path=cached_pdf_path,
+            )
+        return False
+
     def fill_record(
         self,
         record: dict[str, Any],
@@ -1363,25 +1730,38 @@ class LaporKermaBot:
         username: str = "",
         password: str = "",
         wait_for_close: bool = True,
+        wait_for_save: bool = True,
+        save_timeout: int = 900,
+        _error_retries_left: int = 2,
+        cached_pdf_path: Path | None = None,
     ) -> bool:
         """Download PDF from Drive, open Chrome, and fill the LaporKerma form."""
         client = drive_client or DriveClient()
         final_upload_path: Path | None = None
+        self.last_missing_mitras = []
 
         try:
-            self.log("Langkah 1/3: Menyiapkan PDF dari Google Drive...")
-            downloaded = self.resolve_and_download_pdf(record, client)
-            if downloaded:
-                processed = self.compress_pdf(downloaded)
-                final_size = processed.stat().st_size
-                if final_size > _MAX_PDF_BYTES:
-                    self.log(
-                        f"ERROR: Kompresi PDF masih melebihi 2 MB ({final_size / 1024 / 1024:.2f} MB)."
-                    )
-                    return False
-                final_upload_path = processed
+            if cached_pdf_path and cached_pdf_path.exists():
+                self.log(
+                    f"Langkah 1/3: Menggunakan ulang PDF tersimpan: {cached_pdf_path.name}"
+                )
+                final_upload_path = cached_pdf_path
             else:
-                self.log("Peringatan: PDF tidak ditemukan di Drive; upload dilewati.")
+                self.log("Langkah 1/3: Menyiapkan PDF dari Google Drive...")
+                downloaded = self.resolve_and_download_pdf(record, client)
+                if downloaded:
+                    processed = self.compress_pdf(downloaded)
+                    final_size = processed.stat().st_size
+                    if final_size > _MAX_PDF_BYTES:
+                        self.log(
+                            f"ERROR: Kompresi PDF masih melebihi 2 MB ({final_size / 1024 / 1024:.2f} MB)."
+                        )
+                        return False
+                    final_upload_path = processed
+                else:
+                    self.log(
+                        "Peringatan: PDF tidak ditemukan di Drive; upload dilewati."
+                    )
 
             self.log("Langkah 2/3: Menyiapkan browser & sesi LaporKerma...")
             self.setup_driver(detach=True)
@@ -1424,7 +1804,7 @@ class LaporKermaBot:
             jenis_raw = str(record.get("Jenis_Dokumen_Kerja_Sama", "")).upper()
             if "MOU" in jenis_raw:
                 doc_type_val = "Memorandum of Understanding (MoU)"
-            elif "PKS" in jenis_raw:
+            elif any(tok in jenis_raw for tok in ("PKS", "KONTRAK", "PSM")):
                 doc_type_val = "Memorandum of Aggreement (MoA)"
             elif "RENCANA" in jenis_raw:
                 doc_type_val = "Implementation Arrangement (IA)"
@@ -1532,6 +1912,7 @@ class LaporKermaBot:
                         except Exception as exc:
                             self.log(f"Pemilihan ulang mitra gagal: {exc}")
                     else:
+                        self.last_missing_mitras.append(mitra_name)
                         self.log(
                             f"Mitra '{mitra_name}' tidak ditemukan dan tambah mitra baru dinonaktifkan."
                         )
@@ -1572,6 +1953,25 @@ class LaporKermaBot:
                 f"Pengisian form selesai untuk '{record.get('Judul_Kerja_Sama', '')}'. "
                 "Silakan periksa seluruh isian di jendela Chrome, lalu klik Simpan secara manual."
             )
+            if self.last_missing_mitras:
+                self.log(
+                    f"[MITRA_NOT_FOUND] Mitra belum terdaftar di LaporKerma: {', '.join(self.last_missing_mitras)}"
+                )
+                self.log(
+                    "Form tetap dibiarkan terbuka di Chrome. Konfirmasi di chat jika ingin langsung menambahkan mitra ini."
+                )
+                return False
+            if wait_for_save:
+                return self._wait_save_and_handle_result(
+                    record,
+                    client,
+                    allow_add_mitra=allow_add_mitra,
+                    username=username,
+                    password=password,
+                    save_timeout=save_timeout,
+                    retries_left=_error_retries_left,
+                    cached_pdf_path=final_upload_path,
+                )
             if self._attached_to_existing:
                 self.log(
                     "Jendela Chrome persisten dibiarkan tetap terbuka. "
@@ -1582,5 +1982,75 @@ class LaporKermaBot:
             return True
         except Exception as exc:
             self.log(f"Gagal memproses dokumen {record.get('doc_id', '')}: {exc}")
+            traceback.print_exc()
+            return False
+
+    def add_missing_mitras_on_current_form(
+        self,
+        record: dict[str, Any],
+        *,
+        drive_client: DriveClient | None = None,
+        wait_for_save: bool = True,
+        save_timeout: int = 900,
+        _error_retries_left: int = 2,
+    ) -> bool:
+        """Add and select missing partners directly on the open Chrome form."""
+        client = drive_client or DriveClient()
+        try:
+            self.setup_driver(detach=True)
+            assert self.driver is not None
+            if self.driver.window_handles:
+                self.driver.switch_to.window(self.driver.window_handles[-1])
+
+            for idx, mitra in enumerate(record.get("Mitra_List", [])):
+                mitra_name = mitra.get("nama", "").strip()
+                if not mitra_name:
+                    continue
+                base_name = f"penggiat[{idx + 1}]"
+                mitra_elem = self.driver.find_element(
+                    By.NAME, f"{base_name}[id_institusi]"
+                )
+                if (mitra_elem.get_attribute("value") or "").strip():
+                    continue
+
+                self.add_new_mitra(mitra)
+                time.sleep(2.0)
+
+                selected = False
+                for attempt in range(2):
+                    try:
+                        mitra_elem = self.driver.find_element(
+                            By.NAME, f"{base_name}[id_institusi]"
+                        )
+                        if self.fill_select2_pick_option(mitra_elem, mitra_name):
+                            selected = True
+                            break
+                    except Exception as exc:
+                        self.log(
+                            f"Percobaan {attempt + 1} pilih ulang mitra '{mitra_name}' gagal: {exc}"
+                        )
+                    if attempt == 0:
+                        time.sleep(1.5)
+
+                if not selected:
+                    self.log(
+                        f"Peringatan: Mitra '{mitra_name}' sudah ditambahkan namun belum terpilih otomatis di Select2; silakan pilih manual di Chrome."
+                    )
+
+            if wait_for_save:
+                return self._wait_save_and_handle_result(
+                    record,
+                    client,
+                    allow_add_mitra=False,
+                    username="",
+                    password="",
+                    save_timeout=save_timeout,
+                    retries_left=_error_retries_left,
+                )
+            return True
+        except Exception as exc:
+            self.log(
+                f"Gagal menambahkan mitra pada form terbuka untuk {record.get('doc_id', '')}: {exc}"
+            )
             traceback.print_exc()
             return False
