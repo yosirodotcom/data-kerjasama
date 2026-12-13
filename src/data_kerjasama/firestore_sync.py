@@ -13,7 +13,7 @@ import polars as pl
 from data_kerjasama.config import DATA_DIR, DRIVE_T_MITRA_IMAGES_FOLDER_ID
 from data_kerjasama.drive_client import DriveClient
 from data_kerjasama.firebase_client import batch_sync_collection, get_firestore_client
-from data_kerjasama.schema import BOOL_COLUMNS, FLOAT_COLUMNS, INT_COLUMNS, TABLES
+from data_kerjasama.schema import BOOL_COLUMNS, FLOAT_COLUMNS, INT_COLUMNS, SCHEMA_COLUMNS, TABLES
 
 _FIRESTORE_STATE_FILENAME = ".firestore_sync_state.json"
 _MITRA_LOGO_PREFIX = "T_mitra_Images/"
@@ -57,9 +57,12 @@ def _row_to_document(table_name: str, row: dict[str, str | None]) -> dict[str, A
     int_cols = set(INT_COLUMNS.get(table_name, ()))
     float_cols = set(FLOAT_COLUMNS.get(table_name, ()))
     bool_cols = set(BOOL_COLUMNS.get(table_name, ()))
+    allowed_cols = set(SCHEMA_COLUMNS[table_name])
 
     doc: dict[str, Any] = {}
     for col, value in row.items():
+        if col not in allowed_cols:
+            continue
         if value is None or value == "":
             doc[col] = None
         elif col in int_cols:

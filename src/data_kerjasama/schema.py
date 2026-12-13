@@ -70,7 +70,6 @@ SCHEMA_COLUMNS: dict[str, tuple[str, ...]] = {
     ),
     "T_kegiatan": (
         "id",
-        "link_pengajuan_kerjasama",
         "link_laporan_kegiatan",
         "foto_kegiatan",
         "ref_pic",

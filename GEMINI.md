@@ -98,6 +98,7 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 - **Main (`T_`):** `T_pengajuan_kerjasama`, `T_dokumen_kerjasama` (1:1 with `T_pengajuan_kerjasama` via unique `ref_pengajuan_kerjasama`, self-referencing `ref_dokumen_induk`), `T_mitra`, `T_person`, `T_kegiatan`, `T_output`.
 - **Mapping / Many-to-Many (`M_`):** `M_ruang_lingkup`, `M_afiliasi_person` (`"Internal Polnep"` vs `"Mitra Eksternal"`), `M_mitra_bekerjasama`, `M_IKU`, `M_kegiatan`, `M_unit_pelaksana`.
 - **Nomenclature / Reference (`N_`):** `N_unit`, `N_ruang_lingkup`, `N_IKU`, `N_kategori_mitra`.
+- **Catatan Lokasi `link_pengajuan_kerjasama`:** Kolom `link_pengajuan_kerjasama` kini berada di `T_pengajuan_kerjasama` (bukan lagi di `T_kegiatan`). Kolom lama di Google Sheets `T_kegiatan` bersifat *deprecated* menunggu penghapusan manual dan sudah dikecualikan dari `schema.py` serta Cloud Firestore.
 
 ### 3. Architecture & Sync Direction
 - **Recommended Topology:** **Google Sheets** acts as the primary write-master (due to AppSheet coupling), synced downstream to **Firebase** (for the Web Dashboard) and **local TSV** cache (1 TSV file per table for local querying).

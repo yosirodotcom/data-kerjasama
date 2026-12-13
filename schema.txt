@@ -64,7 +64,6 @@ Table T_person {
 
 Table T_kegiatan {
   id varchar [primary key]
-  link_pengajuan_kerjasama url
   link_laporan_kegiatan url
   foto_kegiatan url
   ref_pic varchar [Ref: > M_afiliasi_person.id]
