@@ -114,7 +114,7 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 ### 6. Chat Triggers & Workspace Skills
 - **`Sync Gsheet`** (case-insensitive): Run `.venv\Scripts\python.exe -m data_kerjasama.cli sync` to incrementally pull Google Sheets → `data/*.tsv` (with ISO `YYYY-MM-DD` dates) and push changed/deleted docs → Cloud Firestore, then summarize what changed.
 - **Antrean Dokumen Belum Diinput** (mis. *"list kan dokumen yang belum di input datanya"*, *"antrean dokumen belum diinput"*): Jalankan `.venv\Scripts\python.exe -m data_kerjasama.cli drive list --folder-id 1F1xB-F8qIIgIzodJRBI_NpZYIvOZyMqn --limit 100` pada folder `My Drive\0. Dokumen Kerjasama\1. Dokumen Perjanjian\Dok Belum di Input` dan tampilkan daftarnya ke pengguna.
-- **Workspace Skills (`.agents/skills/<nama>/SKILL.md`):** Multi-step feature workflows live as on-demand workspace skills instead of bloating this file (e.g., `ekstrak-dokumen` for document extraction & review).
+- **Workspace Skills (`.agents/skills/<nama>/SKILL.md`):** Multi-step feature workflows live as on-demand workspace skills instead of bloating this file (e.g., `ekstrak-dokumen` for document extraction & review, `lacak-kerjasama` for 4-source person/mitra cooperation tracing).
 
 ### 7. Notion MCP Default Scope (STRICT)
 - **Root Page Default & Batas Cakupan:** Semua operasi Notion MCP (`notion_notion`) di repositori ini hanya menargetkan halaman root **`Unit Kerja Sama`** beserta sub-halaman dan database di dalamnya:
@@ -149,6 +149,6 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
   - `.venv\Scripts\python.exe -m data_kerjasama.cli drive list` (List Google Drive files)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli drive fetch <id_or_url>` (Download Drive file / export Google Doc)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli drive upload <local_path>` (Upload file to Drive, default `2026/Scans`)
-  - `.venv\Scripts\python.exe -m data_kerjasama.cli check categories|mitra|person` (Inspect reference enums, mitra history, and person affiliations)
+  - `.venv\Scripts\python.exe -m data_kerjasama.cli check categories|mitra|person|trace` (Inspect reference enums, mitra history, person affiliations, and 4-source trace including SPKSe)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli staging validate|apply <md_path>` (Validate and apply Markdown staging to Drive, Sheets, TSV, and Firestore)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma list|show|login|fill|mark-done` (Otomasi pelaporan dokumen ke portal LaporKerma & update status ke Sheets, TSV, Firestore)

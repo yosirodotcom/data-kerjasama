@@ -33,6 +33,7 @@ from data_kerjasama.laporkerma_data import (
     mark_laporkerma_status,
 )
 from data_kerjasama.staging import apply_staging, validate_staging
+from data_kerjasama.trace import trace_entity
 from data_kerjasama.tsv_sync import pull_all_tables
 
 _GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
@@ -173,6 +174,30 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     person_parser.add_argument("query", help="Person name substring.")
     person_parser.add_argument("--data-dir", help="Local directory containing TSV files.")
+
+    trace_parser = check_sub.add_parser(
+        "trace",
+        help="Trace a person or mitra across local DB and SPKSe Google Drive.",
+    )
+    trace_parser.add_argument("query", help="Person or mitra name to trace.")
+    trace_parser.add_argument(
+        "--alias",
+        action="append",
+        default=[],
+        help="Additional spelling or keyword to search (repeatable).",
+    )
+    trace_parser.add_argument(
+        "--no-spkse",
+        action="store_true",
+        help="Skip SPKSe Google Drive search.",
+    )
+    trace_parser.add_argument(
+        "--inspect-limit",
+        type=int,
+        default=5,
+        help="Maximum SPKSe Google Docs to export and inspect (default: 5).",
+    )
+    trace_parser.add_argument("--data-dir", help="Local directory containing TSV files.")
 
     staging_parser = subparsers.add_parser(
         "staging", help="Validate and apply Markdown extraction staging files."
@@ -488,6 +513,97 @@ def _handle_check(args: argparse.Namespace) -> None:
                 f"person_id={p['person_id']} | {p['salutation']} {p['nama']} | afiliasi_id={p['afiliasi_id'] or '-'} "
                 f"| {p['jenis_afiliasi'] or '-'} ({affil_target}) | jabatan={p['jabatan'] or '-'} | aktif={p['status_aktif'] or '-'}"
             )
+    elif args.check_command == "trace":
+        res = trace_entity(
+            args.query,
+            extra_terms=args.alias,
+            data_dir=data_dir,
+            include_spkse=not args.no_spkse,
+            inspect_limit=args.inspect_limit,
+        )
+        print(f"=== TRACE: {res['query']} (terms: {', '.join(res['terms'])}) ===")
+
+        print("\n[1] Database Kerja Sama (Person & Riwayat)")
+        if not res["persons"]:
+            print("  (tidak ada person yang cocok di T_person)")
+        else:
+            for p in res["persons"]:
+                affil_target = p["unit_nama"] or p["mitra_nama"] or "-"
+                print(
+                    f"  - person_id={p['person_id']} | {p['salutation']} {p['nama']} "
+                    f"| afiliasi_id={p['afiliasi_id'] or '-'} | {p['jenis_afiliasi'] or '-'} ({affil_target}) "
+                    f"| jabatan={p['jabatan'] or '-'} | aktif={p['status_aktif'] or '-'}"
+                )
+            if not res["person_history"]:
+                print("  Riwayat kerja sama: (tidak ada)")
+            else:
+                print(f"  Riwayat kerja sama ({len(res['person_history'])}):")
+                for h in res["person_history"]:
+                    mitra_str = ", ".join(h["mitra_names"]) or "-"
+                    roles_str = ", ".join(h["roles"]) or "-"
+                    tgl_peng = format_date_id(h["tanggal_pengajuan"]) or "-"
+                    tgl_mulai = format_date_id(h["tanggal_mulai"]) or "-"
+                    tgl_akhir = format_date_id(h["tanggal_berakhir"]) or "-"
+                    print(
+                        f"    * pengajuan={h['pengajuan_id']} (tgl={tgl_peng}) | dok={h['dokumen_id'] or '-'} "
+                        f"| {h['jenis_dokumen']} | {h['status_pengajuan']} | nomor={h['nomor_dokumen'] or '-'}"
+                    )
+                    print(
+                        f"      mitra={mitra_str} | peran={roles_str} | berlaku={tgl_mulai} s.d. {tgl_akhir}"
+                    )
+                    if h["tentang"]:
+                        print(f"      tentang={h['tentang']}")
+
+        print("\n[2] Database Kerja Sama (Mitra)")
+        if not res["mitra_histories"]:
+            print("  (tidak ada mitra yang cocok di T_mitra)")
+        else:
+            for entry in res["mitra_histories"]:
+                m = entry["mitra"]
+                print(
+                    f"  - mitra_id={m['id']} | {m['mitra']} ({m.get('kategori_mitra', '')})"
+                )
+                if not entry["history"]:
+                    print("    (belum ada riwayat pengajuan/dokumen)")
+                for h in entry["history"]:
+                    tgl_mulai = format_date_id(h["tanggal_mulai"]) or "-"
+                    tgl_akhir = format_date_id(h["tanggal_berakhir"]) or "-"
+                    print(
+                        f"    * pengajuan={h['pengajuan_id']} | {h['jenis_dokumen']} | {h['status_pengajuan']} "
+                        f"| nomor={h['nomor_dokumen'] or '-'} | {tgl_mulai} s.d. {tgl_akhir}"
+                    )
+
+        print("\n[3] SPKSe Google Drive")
+        if args.no_spkse:
+            print("  (dilewati karena --no-spkse)")
+        elif not res["spkse_matches"]:
+            print("  (tidak ditemukan dokumen SPKSe yang cocok)")
+        else:
+            for item in res["spkse_matches"]:
+                mod_raw = (item.get("modifiedTime") or "")[:10]
+                mod_fmt = format_date_id(mod_raw) or "-"
+                matched = ", ".join(item.get("matched_terms", []))
+                print(
+                    f"  - {item.get('name')} | modified={mod_fmt} | matched=[{matched}]"
+                )
+                print(f"    link={item.get('webViewLink') or '-'}")
+                insp = item.get("inspection")
+                if insp:
+                    status_lbl = (
+                        "TEMPLATE KOSONG" if insp["is_blank_template"] else "TERISI"
+                    )
+                    print(
+                        f"    status={status_lbl} | peran={insp['role_hint']} "
+                        f"| pemohon={insp['pemohon'] or '-'} | mitra={insp['nama_mitra'] or '-'}"
+                    )
+                    if insp["nama_kegiatan"]:
+                        print(f"    kegiatan={insp['nama_kegiatan']}")
+                elif item.get("inspection_error"):
+                    print(f"    inspection_error={item['inspection_error']}")
+
+        print(
+            "\n[Reminder] Lanjutkan pengecekan Notion (Unit Kerja Sama) & WhatsApp MCP sesuai skill lacak-kerjasama."
+        )
 
 
 def _handle_staging(args: argparse.Namespace) -> None:
