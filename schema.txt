@@ -18,6 +18,7 @@ Table T_pengajuan_kerjasama {
   inisiasi varchar
   ref_unit_polnep varchar [Ref: > N_unit.id]
   ref_inisiator varchar [Ref: > M_afiliasi_person.id] 
+  link_pengajuan_kerjasama url
 }
 
 Table T_dokumen_kerjasama {

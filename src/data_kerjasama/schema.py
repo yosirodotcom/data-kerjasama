@@ -52,6 +52,7 @@ SCHEMA_COLUMNS: dict[str, tuple[str, ...]] = {
         "inisiasi",
         "ref_unit_polnep",
         "ref_inisiator",
+        "link_pengajuan_kerjasama",
     ),
     "T_dokumen_kerjasama": (
         "id",
