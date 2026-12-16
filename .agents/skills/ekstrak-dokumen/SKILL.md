@@ -1,16 +1,18 @@
 ---
 name: ekstrak-dokumen
 description: >-
-  Alur standar ekstraksi dokumen kerja sama (PDF attach di chat, PDF di Google Drive,
-  atau Google Docs pengajuan/SPKSe) menjadi file staging Markdown untuk direviu pengguna
-  sebelum di-sync ke Google Drive, Google Sheets, TSV lokal, dan Cloud Firestore.
-  Gunakan skill ini saat pengguna meminta ekstraksi dokumen (mis. "tolong ekstrak dokumen ini",
-  "ekstrak PDF/GDoc ini").
+  Alur standar ekstraksi data kerja sama dari berbagai sumber—dokumen perjanjian
+  resmi (MoU/PKS/PSM/IA/Kontrak), surat permohonan kerja sama (PDF/surat masuk),
+  SPKSe (Google Docs), maupun data/informasi dari WhatsApp—menjadi file staging
+  Markdown (beserta tracker data kurang) untuk direviu pengguna sebelum di-sync ke
+  Google Drive, Google Sheets, TSV lokal, Cloud Firestore, dan Notion. Gunakan skill
+  ini saat pengguna meminta ekstraksi dokumen atau data pengajuan/kerja sama (mis.
+  "tolong ekstrak dokumen ini", "ekstrak PDF/GDoc ini", "ekstrak dari WA").
 ---
 
-# Ekstraksi & Reviu Dokumen Kerja Sama
+# Ekstraksi & Reviu Dokumen dan Pengajuan Kerja Sama
 
-Alur standar setiap kali pengguna meminta ekstraksi dokumen (dari file attach di jendela conversation, PDF di Google Drive, atau Google Docs pengajuan/SPKSe):
+Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokumen resmi MoU/PKS/PSM/IA/Kontrak, surat permohonan kerja sama berbentuk PDF/gambar, Google Docs pengajuan/SPKSe, maupun pesan/lampiran WhatsApp):
 
 1. **Drive Folders Referensi:**
    - **Penyimpanan Dokumen Scan (2026/Scans):** `15Y7NYl8hrwDN9dBfbdjgzlM3p-JEP4q2` (di dalam `1nh_SCZHn-LIxrst4LAHfvb9o1Ez8PJha`). Unggah dokumen ke subfolder sesuai `jenis_dokumen`:
@@ -23,23 +25,28 @@ Alur standar setiap kali pengguna meminta ekstraksi dokumen (dari file attach di
    - **Folder SPKSe (Google Docs Pengajuan):** `1GtFWliU7r3d-8WNDVISBP_-k5q8Tn8ed` (subfolder 2026: `1Cf5Ns10T7Oj8MbxfRwJipuu6wEvzCSyb`).
    - **Folder Foto Kegiatan AppSheet (`T_kegiatan_Images`):** `1kR0pcQ7TVPKLs6mV4aM2bQy1I3CrV2SV` (`My Drive\appsheet\data\PKSApp-817041472\T_kegiatan_Images`).
    - **Folder Antrean Dokumen Belum Diinput (`Dok Belum di Input`):** `1F1xB-F8qIIgIzodJRBI_NpZYIvOZyMqn` (di dalam `1nh_SCZHn-LIxrst4LAHfvb9o1Ez8PJha`, yaitu `My Drive\0. Dokumen Kerjasama\1. Dokumen Perjanjian\Dok Belum di Input`).
-2. **Baca Sumber Dokumen:**
+2. **Baca Sumber Dokumen / Informasi:**
    - File attach di conversation → baca langsung.
-   - File/link Google Drive atau Google Docs → unduh/ekspor lewat `.venv\Scripts\python.exe -m data_kerjasama.cli drive fetch "<id_or_url>"`.
+   - File/link Google Drive atau Google Docs (surat permohonan PDF maupun SPKSe) → unduh/ekspor lewat `.venv\Scripts\python.exe -m data_kerjasama.cli drive fetch "<id_or_url>"`.
+   - Informasi dari WhatsApp → baca pesan, kontak, atau lampiran yang dikirim pengguna (atau telusuri percakapan/lampiran via WhatsApp MCP `whatsapp` bila pengguna merujuk percakapan tertentu).
    - Jika sumber berupa PDF kerja sama (atau jika relevan), **wajib** cari dokumen SPKSe / surat permohonan terkait berdasarkan **kecocokan isi dokumen (`fullText`)** (bukan mengandalkan nama file saja, karena nama file SPKSe sering memakai nama pengusul/PIC Polnep), menggunakan `.venv\Scripts\python.exe -m data_kerjasama.cli drive find-spkse "<nama_mitra>" "<penandatangan_mitra>" "<topik_khas_atau_PIC>"` (dan tambahkan `--all-drive` dengan nomor/topik dokumen bila perlu sekalian mendeteksi file Laporan Pelaksanaan Kerja Sama terkait). Setelah menemukan kandidat dengan skor kecocokan tertinggi, ekspor dan baca isi SPKSe memakai `drive fetch "<id_or_url>"` untuk memverifikasi kecocokan serta melengkapi `T_pengajuan_kerjasama`, rincian kegiatan, tim pelaksana (`M_unit_pelaksana`), IKU (`M_IKU`), dan luaran (`T_output`).
-3. **Tentukan Mode / Opsi Ekstraksi Dokumen:**
-   - **Opsi 1 — Dokumen Perjanjian Resmi Sudah Ditandatangani** (PDF/Doc hasil MoU/PKS/PSM/IA/Kontrak yang sudah resmi di-TTD, dengan atau tanpa surat permohonan/SPKSe):
-     - Isi semua tabel yang relevan (`T_mitra`, `T_person`, `M_afiliasi_person`, `T_pengajuan_kerjasama` dengan `status_pengajuan=FINISHED`, `T_dokumen_kerjasama` dengan default `status_laporkerma=BELUM`, `M_ruang_lingkup`, `M_mitra_bekerjasama`), serta tabel kegiatan (`T_kegiatan`, `M_kegiatan`, `M_IKU`, `T_output`, `M_unit_pelaksana`) kecuali memang tidak ada kegiatan (mis. MoU).
-   - **Opsi 2 — Hanya Surat Pengajuan / Permohonan Kerja Sama** (belum ada naskah perjanjian resmi yang ditandatangani):
+3. **Tentukan Mode / Opsi Ekstraksi Data:**
+   - **Opsi 1 — Dokumen Perjanjian Resmi Sudah Ditandatangani** (PDF/Doc hasil MoU/PKS/PSM/IA/Kontrak yang sudah resmi di-TTD, dengan atau tanpa surat permohonan/SPKSe/info WhatsApp):
+     - **Wajib cek pengajuan eksisting lebih dulu:** sebelum membuat baris `T_pengajuan_kerjasama` baru, periksa `T_pengajuan_kerjasama.tsv`, `M_mitra_bekerjasama.tsv`, dan `staging/missing_data_tracker.md` apakah sudah ada pengajuan sebelumnya untuk mitra/topik tersebut (mis. berstatus `ON PROCESS` dari surat permohonan/SPKSe/WA sebelumnya).
+       - Jika **sudah ada pengajuan sebelumnya**: gunakan aksi **`UPDATE`** pada `id` `T_pengajuan_kerjasama` yang sama (ubah `status_pengajuan=FINISHED` dan lengkapi kolom yang sebelumnya kosong) serta `UPDATE`/`REUSE` pada `M_mitra_bekerjasama` — **jangan** membuat baris pengajuan duplikat. Ingatkan pengguna terhadap daftar data kurang yang tercatat di `staging/missing_data_tracker.md`, lalu isikan kekurangannya jika datanya tersedia pada dokumen kerja sama resmi (atau hasil penelusuran).
+       - Jika **belum ada pengajuan sebelumnya**: buat baris `T_pengajuan_kerjasama` baru (`INSERT`, `status_pengajuan=FINISHED`).
+     - Isi semua tabel lain yang relevan (`T_mitra`, `T_person`, `M_afiliasi_person`, `T_dokumen_kerjasama` dengan default `status_laporkerma=BELUM`, `M_ruang_lingkup`, `M_mitra_bekerjasama`), serta tabel kegiatan (`T_kegiatan`, `M_kegiatan`, `M_IKU`, `T_output`, `M_unit_pelaksana`) kecuali memang tidak ada kegiatan (mis. MoU).
+   - **Opsi 2 — Hanya Surat Pengajuan / Permohonan Kerja Sama / SPKSe / Info Awal WhatsApp** (belum ada naskah perjanjian resmi yang ditandatangani):
      - Isi hanya `T_pengajuan_kerjasama` dengan `status_pengajuan=ON PROCESS` beserta relasi pengajuannya (`T_mitra`, `T_person`, `M_afiliasi_person`, `M_mitra_bekerjasama`).
      - **Jangan** buat baris `T_dokumen_kerjasama`, `M_ruang_lingkup`, maupun tabel kegiatan (`T_kegiatan`, `M_kegiatan`, `M_IKU`, `T_output`, `M_unit_pelaksana`), dan **jangan** unggah file ke folder `2026/Scans`.
+     - **Catat data yang belum tersedia di `staging/missing_data_tracker.md`:** Cantumkan `id_pengajuan`, `mitra` (`id_mitra`), `jenis_dokumen`, `link_pengajuan_kerjasama`, tautan file staging, dan daftar checklist seluruh kolom/data yang masih kosong atau perlu konfirmasi (termasuk data yang menyusul saat dokumen resmi terbit). Jika pengguna sewaktu-waktu menanyakan data yang kurang, langsung laporkan dari `staging/missing_data_tracker.md` tanpa perlu mencari ulang dari tabel.
 4. **Cek Data Eksisting & Referensi (WAJIB sebelum menyusun tabel):**
    - Jalankan `check categories` untuk mengambil daftar lengkap `N_unit`, `N_ruang_lingkup`, `N_IKU`, `N_kategori_mitra`, dan nilai kategori persis (case-sensitive).
-   - Jalankan `check mitra "<nama>"` untuk mengecek:
-     - **Reuse ID:** jika mitra sudah ada di `T_mitra`, gunakan `id` yang sudah ada dengan aksi `REUSE` (jangan buat baris duplikat).
+   - Jalankan `check mitra "<nama>"` (dan baca baris lengkapnya di `data/T_mitra.tsv`) untuk mengecek:
+     - **Reuse / Pengayaan (`UPDATE`) `T_mitra`:** jika mitra sudah ada di `T_mitra`, gunakan `id` yang sudah ada (jangan buat baris duplikat). Selalu periksa apakah ada kolom `T_mitra` yang berubah atau masih kosong (`alamat`, `email`, `telepon`, `kodepos`, `website`, `sub_kategori_mitra`, `profil`) dan dapat dilengkapi dari sumber (kop surat, SPKSe, dokumen resmi, atau WhatsApp). Jika ada yang dapat diisi/diperbarui, gunakan aksi **`UPDATE`** sambil mempertahankan nilai kolom eksisting lainnya (seperti `logo`); gunakan `REUSE` hanya jika tidak ada kolom yang bisa dilengkapi/diubah.
      - **Deteksi Overlap:** periksa apakah mitra masih memiliki PKS/Kontrak/PSM berstatus aktif (`ACTIVE`) dengan ruang lingkup/tanggal yang berpotensi tumpang tindih; tandai sebagai peringatan keras bila ditemukan.
      - **Deteksi Induk MoU:** untuk PKS/PSM/IA/Kontrak, periksa apakah mitra sudah memiliki `MOU` (`MOU_INDUK_CANDIDATE`) untuk diisikan/disarankan pada `T_dokumen_kerjasama.ref_dokumen_induk`, meskipun tidak disebutkan di PDF.
-   - Jalankan `check person "<nama>"` untuk setiap penandatangan, PIC, inisiator, dan tim pelaksana agar memakai `T_person.id` dan `M_afiliasi_person.id` yang sudah ada bila cocok (`REUSE`). Untuk baris baru (`INSERT`), buat ID 8 karakter hex huruf kecil (`secrets.token_hex(4)`).
+   - Jalankan `check person "<nama>"` untuk setiap penandatangan, PIC, inisiator, dan tim pelaksana agar memakai `T_person.id` dan `M_afiliasi_person.id` yang sudah ada bila cocok (`REUSE`, atau `UPDATE` jika gelar/kontak/jabatan perlu dilengkapi). Untuk baris baru (`INSERT`), buat ID 8 karakter hex huruf kecil (`secrets.token_hex(4)`).
 5. **Klarifikasi Anomali Sebelum Membuat File Staging (WAJIB):**
    - Jika saat membaca dokumen atau mengecek data eksisting ditemukan anomali (mis. overlap PKS/PSM/Kontrak aktif, ketidakcocokan/ambiguitas kategori, perbedaan nama/nomor/tanggal antar sumber, status TTD belum jelas, atau data penting tidak konsisten/kosong), **hentikan proses dulu dan tanyakan ke pengguna sebelum membuat file `staging/<slug>.md`** (dan sebelum mengunggah file ke Google Drive jika anomali memengaruhi nama file atau folder tujuan).
 6. **Aturan Kategori & Lingkup Kegiatan:**
@@ -67,6 +74,7 @@ Alur standar setiap kali pengguna meminta ekstraksi dokumen (dari file attach di
    - **Pembersihan & Pemindahan File Antrean pasca-sync:** Setelah `staging apply` selesai dan berhasil tanpa error:
      - Jika file PDF sumber pada **Opsi 1** berasal dari folder antrean `Dok Belum di Input` (`1F1xB-F8qIIgIzodJRBI_NpZYIvOZyMqn`), pindahkan file PDF tersebut dari `Dok Belum di Input` ke subfolder kategori yang sesuai di `2026/Scans` (`1. MoU`, `2. PKS`, `3. PSM`, `4. IA`, atau `5. Perjanjian Kerja`; atau `2025/Scans` bila dokumen tahun 2025) — File ID dan `link_dokumen` di database tetap sama.
      - Hapus file `staging/<slug>.md` serta file unduhan sementara terkait di `staging/downloads/` (jika ada) agar tidak menumpuk. File sumber asli milik pengguna di luar repo (mis. di `Documents` atau `My Drive`) **tidak** boleh dihapus.
+     - **Pemutakhiran `staging/missing_data_tracker.md`:** Untuk Opsi 1 yang menutup/melengkapi pengajuan dari tracker, hapus item yang sudah lengkap dari `staging/missing_data_tracker.md`; jika seluruh item di `staging/missing_data_tracker.md` sudah lengkap, tawarkan kepada pengguna untuk menghapus file tracker tersebut. Untuk Opsi 2, pertahankan entri di `staging/missing_data_tracker.md` (jangan dihapus saat pembersihan file staging pengajuan).
    - **Sinkronisasi Notion pasca-sync:** Setelah `staging apply` selesai dan berhasil tanpa error, perbarui DB Notion `Dokumen Kerja Sama` (`collection://33dafa17-6e51-8045-810e-000b7c60a715`):
      - **Opsi 1:** Cari task mitra terkait di Notion DB `Dokumen Kerja Sama`, lalu centang `KSP App = "__YES__"` (serta `SPKSe`, `Scan`, `Lap. Kegiatan`, atau `Data Mitra Lengkap` bila sudah terpenuhi dan masih `__NO__`).
      - **Opsi 2 (Pengajuan baru):** Cek apakah task mitra sudah ada di Notion DB `Dokumen Kerja Sama`; jika sudah ada, perbarui propertinya (`SPKSe = "__YES__"`, `Status = "In progress"`, `Jenis`, `Kegiatan`, `PIC Polnep`), dan jika belum ada, buat entri task baru di DB tersebut. (Jika hasil pencarian ambigu atau tidak ditemukan saat update, laporkan ke pengguna sebelum mengubah/membuat entri.)
