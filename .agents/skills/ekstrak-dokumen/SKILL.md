@@ -24,6 +24,7 @@ Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokume
      Pola penamaan file: `<NoUrut> - <Jenis> - [Topik - ]<Mitra>.pdf` (contoh: `2490 - PKS - Bank Indonesia.pdf`, `9980 - PKS - PKM - Peternakan Kamaludin.pdf`).
    - **Folder SPKSe (Google Docs Pengajuan):** `1GtFWliU7r3d-8WNDVISBP_-k5q8Tn8ed` (subfolder 2026: `1Cf5Ns10T7Oj8MbxfRwJipuu6wEvzCSyb`).
    - **Folder Foto Kegiatan AppSheet (`T_kegiatan_Images`):** `1kR0pcQ7TVPKLs6mV4aM2bQy1I3CrV2SV` (`My Drive\appsheet\data\PKSApp-817041472\T_kegiatan_Images`).
+   - **Folder Logo Mitra AppSheet (`T_mitra_Images`):** `18qS1BV0mgXIBePZhRF4E5YlvIhDLx2NH` (`My Drive\appsheet\data\PKSApp-817041472\T_mitra_Images`).
    - **Folder Antrean Dokumen Belum Diinput (`Dok Belum di Input`):** `1F1xB-F8qIIgIzodJRBI_NpZYIvOZyMqn` (di dalam `1nh_SCZHn-LIxrst4LAHfvb9o1Ez8PJha`, yaitu `My Drive\0. Dokumen Kerjasama\1. Dokumen Perjanjian\Dok Belum di Input`).
 2. **Baca Sumber Dokumen / Informasi:**
    - File attach di conversation → baca langsung.
@@ -39,7 +40,7 @@ Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokume
    - **Opsi 2 — Hanya Surat Pengajuan / Permohonan Kerja Sama / SPKSe / Info Awal WhatsApp** (belum ada naskah perjanjian resmi yang ditandatangani):
      - Isi hanya `T_pengajuan_kerjasama` dengan `status_pengajuan=ON PROCESS` beserta relasi pengajuannya (`T_mitra`, `T_person`, `M_afiliasi_person`, `M_mitra_bekerjasama`).
      - **Jangan** buat baris `T_dokumen_kerjasama`, `M_ruang_lingkup`, maupun tabel kegiatan (`T_kegiatan`, `M_kegiatan`, `M_IKU`, `T_output`, `M_unit_pelaksana`), dan **jangan** unggah file ke folder `2026/Scans`.
-     - **Catat data yang belum tersedia di `staging/missing_data_tracker.md`:** Cantumkan `id_pengajuan`, `mitra` (`id_mitra`), `jenis_dokumen`, `link_pengajuan_kerjasama`, tautan file staging, dan daftar checklist seluruh kolom/data yang masih kosong atau perlu konfirmasi (termasuk data yang menyusul saat dokumen resmi terbit). Jika pengguna sewaktu-waktu menanyakan data yang kurang, langsung laporkan dari `staging/missing_data_tracker.md` tanpa perlu mencari ulang dari tabel.
+     - **Catat data yang belum tersedia di `staging/missing_data_tracker.md`:** Cantumkan `id_pengajuan`, `mitra` (`id_mitra`), `jenis_dokumen`, `link_pengajuan_kerjasama`, tautan file staging, dan daftar checklist field wajib/penting yang masih kosong atau perlu konfirmasi sesuai **Standar Kelengkapan Data** di bawah (abaikan kolom opsional seperti `kodepos`, `email`/`alamat` person, atau `telepon` penandatangan; termasuk data perjanjian yang menyusul saat dokumen resmi terbit). Jika pengguna sewaktu-waktu menanyakan data yang kurang, langsung laporkan dari `staging/missing_data_tracker.md` tanpa perlu mencari ulang dari tabel.
 4. **Cek Data Eksisting & Referensi (WAJIB sebelum menyusun tabel):**
    - Jalankan `check categories` untuk mengambil daftar lengkap `N_unit`, `N_ruang_lingkup`, `N_IKU`, `N_kategori_mitra`, dan nilai kategori persis (case-sensitive).
    - Jalankan `check mitra "<nama>"` (dan baca baris lengkapnya di `data/T_mitra.tsv`) untuk mengecek:
@@ -58,6 +59,16 @@ Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokume
      - `PKS` / `PSM` / `KONTRAK` / `RENCANA IMPLEMENTASI` bisa ditambah kegiatan atau tidak tergantung isi dokumen (termasuk SPKSe) serta arahan pengguna — berikan rekomendasi yang jelas saat reviu.
    - **Aturan `T_output`:** Hanya masukkan luaran berupa **`Karya Ilmiah`** dan **`Karya Terapan`** ke `T_output` (jangan masukkan video dokumentasi, foto, atau publikasi/liputan media sebagai baris `T_output`).
    - **Aturan Foto Kegiatan (`T_kegiatan.foto_kegiatan`):** Jika di bagian lampiran SPKSe tersedia foto/tautan dokumentasi kegiatan (termasuk gambar yang tertanam di Google Doc — dapat diekspor sebagai `application/zip` — maupun tautan dokumentasi), ambil cukup **1 foto kegiatan terbaik** (bukan logo), unggah ke folder `T_kegiatan_Images` (`1kR0pcQ7TVPKLs6mV4aM2bQy1I3CrV2SV`) dengan penamaan AppSheet `<id_kegiatan>.foto_kegiatan.<HHMMSS>.<ext>` (disarankan `.jpg` atau `.png`), lalu isikan nilai `T_kegiatan_Images/<nama_file>` pada kolom `T_kegiatan.foto_kegiatan`.
+   - **Aturan Logo Mitra (`T_mitra.logo`):** Setiap menambah mitra baru (`T_mitra` `INSERT`) atau memperbarui mitra eksisting yang kolom `logo`-nya masih kosong (`T_mitra` `UPDATE`), gunakan gambar/logo dari pengguna bila tersedia. Jika pengguna tidak memberikan logo, carikan logo resmi mitra melalui internet (format `.png`/`.jpg` yang jelas dan resmi), unggah ke folder `T_mitra_Images` (`18qS1BV0mgXIBePZhRF4E5YlvIhDLx2NH`) dengan penamaan AppSheet `<id_mitra>.logo.<HHMMSS>.<ext>`, lalu isikan `T_mitra_Images/<nama_file>` pada kolom `T_mitra.logo`. Jika memang tidak ditemukan logo resmi mitra, kosongkan saja kolom `T_mitra.logo`.
+   - **Standar Kelengkapan Data Mitra, Person, & `Data Mitra Lengkap` (Notion):**
+     - **`T_mitra`:**
+       - `sub_kategori_mitra`: bantu isikan sesuai bidang/jenis mitra (gunakan kategori eksisting bila cocok, atau tambahkan sub-kategori singkat yang tepat).
+       - `kodepos`: opsional / dapat diabaikan (tidak perlu dicatat sebagai data kurang bila tidak tersedia).
+       - `website` dan `profil`: bantu carikan di internet secara ringkas dan faktual dari sumber resmi; jika tidak ada website, tidak apa-apa (tidak dianggap kurang).
+     - **`T_person` & `M_afiliasi_person`:**
+       - **PIC Mitra (`ref_pic_mitra`):** field wajib hanya **`nama`**, **`jabatan`**, dan **`telepon`** (`email` dan `alamat` opsional).
+       - **Penandatangan Mitra (`ref_penandatangan_mitra`):** field wajib hanya **`nama`** dan **`jabatan`** (`email`, `telepon`, dan `alamat` opsional).
+     - **Notion `Data Mitra Lengkap`:** hanya mengacu pada kelengkapan data mitra (`T_mitra`) dan kontak/penandatangan mitra sesuai standar di atas — **data MoU atau dokumen perjanjian (`T_dokumen_kerjasama`, `M_ruang_lingkup`, dll.) TIDAK termasuk dalam syarat centang `Data Mitra Lengkap` di Notion.**
    - **Lokasi `link_pengajuan_kerjasama`:** Tautan dokumen pengajuan kerja sama (SPKSe / surat permohonan) wajib diisikan pada `T_pengajuan_kerjasama.link_pengajuan_kerjasama`, **bukan** pada `T_kegiatan` (kolom lama di Google Sheets `T_kegiatan` sudah *deprecated* dan tidak disinkronkan ke Firestore).
 7. **Tulis File Staging Markdown (`staging/<slug>.md`):**
    - Tulis draf ekstraksi ke `staging/<slug>.md` dengan format standar `staging.py` (bagian `## Peringatan & Catatan Reviu`, dan tabel `## <TABLE_NAME>` berkolom pertama `_action` bernilai `REUSE`, `INSERT`, atau `UPDATE`).
