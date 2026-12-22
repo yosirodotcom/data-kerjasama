@@ -238,3 +238,6 @@ chrome_profile/
 # Exports
 exports/
 
+# Local reference files
+referensi/
+

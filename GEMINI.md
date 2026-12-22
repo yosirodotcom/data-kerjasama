@@ -143,6 +143,16 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 - **Jika aktif:** Lanjutkan menjawab permintaan pengguna seperti biasa tanpa perlu menambahkan pengingat.
 - **Jika belum aktif:** Informasikan secara singkat kepada pengguna bahwa bot Telegram (`@polnep_ks_bot`) belum aktif dan sertakan perintah untuk menjalankannya (`.venv\Scripts\python.exe scripts\telegram_bridge.py`).
 
+### 9. Data & Tautan Referensi
+- **Lokasi:** Semua file referensi lokal disimpan di folder `referensi/` (pengguna dapat menambah file referensi baru atau memperbarui file lama di folder ini; selalu cek isi terbaru folder `referensi/` saat dibutuhkan).
+- **Referensi Pegawai Polnep (Nama, NIP, Jabatan):**
+  - `referensi/Data PNS Polnep.xlsx` — header di baris 5 (`No`, `NIP`, `Nama`, `Gol`, `Gol2`, `Jab Fungsional`, `Jurusan`, `Status`).
+  - `referensi/Data PPPK Polnep.xlsx` — header di baris 5 (`No`, `NIP`, `Nama`, `X`, `Gol2`, `Jab Fungsional`, `Status`; strip whitespace/newline pada kolom `NIP` saat dibaca).
+- **Catatan Teknis:** `.venv` tidak menginstal `openpyxl` secara bawaan; baca file `.xlsx` menggunakan modul standar Python (`zipfile` + `xml.etree.ElementTree`) kecuali paket pembaca Excel lain tersedia.
+- **Tautan Referensi Online (Website):**
+  - `https://www.polnep.ac.id` — Website resmi Politeknik Negeri Pontianak (referensi informasi kelembagaan, profil, struktur organisasi, jurusan/prodi, layanan, berita, dan pengumuman resmi Polnep).
+  - *(Daftar ini akan ditambah seiring waktu; saat membutuhkan informasi dari tautan referensi di atas, cari/baca langsung dari situs terkait.)*
+
 ---
 
 ## Project Stack & Commands
