@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Sequence
 
 import polars as pl
 
 from data_kerjasama.config import DATA_DIR, DRIVE_T_MITRA_IMAGES_FOLDER_ID
-from data_kerjasama.drive_client import DriveClient
+from data_kerjasama.drive_client import DriveClient, parse_file_id
 from data_kerjasama.firebase_client import batch_sync_collection, get_firestore_client
 from data_kerjasama.schema import BOOL_COLUMNS, FLOAT_COLUMNS, INT_COLUMNS, SCHEMA_COLUMNS, TABLES
 
@@ -103,6 +104,40 @@ def _resolve_mitra_logo(logo: Any, logo_map: dict[str, str]) -> Any:
     return _DRIVE_IMAGE_URL_TEMPLATE.format(file_id=file_id)
 
 
+def _pick_cover_file_id(media: list[dict[str, str]]) -> str | None:
+    """Pick cover image file_id, preferring names starting with 'cover' or '00_'."""
+    images = [m for m in media if m.get("type") == "image"]
+    if not images:
+        return None
+    for img in images:
+        if img["name"].lower().startswith(("cover", "00_")):
+            return img["file_id"]
+    return images[0]["file_id"]
+
+
+def _resolve_kegiatan_media(
+    doc_id: str,
+    foto_kegiatan: Any,
+    drive_client: DriveClient,
+    cache: dict[str, list[dict[str, str]]],
+) -> tuple[list[dict[str, str]], str | None]:
+    """Scan a Drive folder URL from T_kegiatan.foto_kegiatan into media_kegiatan and cover_file_id."""
+    if not isinstance(foto_kegiatan, str) or "/folders/" not in foto_kegiatan:
+        return [], None
+    folder_id = parse_file_id(foto_kegiatan)
+    if folder_id not in cache:
+        try:
+            cache[folder_id] = drive_client.list_folder_media(folder_id)
+        except Exception as exc:
+            print(
+                f"[WARN] T_kegiatan {doc_id}: gagal membaca folder Drive {folder_id} ({exc})",
+                file=sys.stderr,
+            )
+            cache[folder_id] = []
+    media = cache[folder_id]
+    return media, _pick_cover_file_id(media)
+
+
 def push_all_tables(
     data_dir: Path | None = None,
     tables: Sequence[str] | None = None,
@@ -118,11 +153,17 @@ def push_all_tables(
     state_path = target_dir / _FIRESTORE_STATE_FILENAME
     state = _load_state(state_path)
     db = get_firestore_client()
+    drive_client = (
+        DriveClient()
+        if any(t in selected_tables for t in ("T_mitra", "T_kegiatan"))
+        else None
+    )
     mitra_logo_map = (
-        DriveClient().list_folder_file_ids(DRIVE_T_MITRA_IMAGES_FOLDER_ID)
-        if "T_mitra" in selected_tables
+        drive_client.list_folder_file_ids(DRIVE_T_MITRA_IMAGES_FOLDER_ID)
+        if drive_client is not None and "T_mitra" in selected_tables
         else {}
     )
+    kegiatan_media_cache: dict[str, list[dict[str, str]]] = {}
 
     summaries: list[dict[str, Any]] = []
     for table_name in selected_tables:
@@ -147,6 +188,12 @@ def push_all_tables(
             doc = _row_to_document(table_name, row)
             if table_name == "T_mitra":
                 doc["logo"] = _resolve_mitra_logo(doc.get("logo"), mitra_logo_map)
+            if table_name == "T_kegiatan" and drive_client is not None:
+                media, cover_id = _resolve_kegiatan_media(
+                    doc_id, doc.get("foto_kegiatan"), drive_client, kegiatan_media_cache
+                )
+                doc["media_kegiatan"] = media
+                doc["cover_file_id"] = cover_id
             doc_hash = _hash_doc(doc)
             current_hashes[doc_id] = doc_hash
             if force or prev_hashes.get(doc_id) != doc_hash:

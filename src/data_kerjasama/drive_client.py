@@ -151,6 +151,71 @@ class DriveClient:
 
         return file_ids
 
+    def list_folder_media(
+        self,
+        folder_id: str,
+        max_depth: int = 2,
+    ) -> list[dict[str, str]]:
+        """Recursively list image and video files in a Drive folder up to max_depth."""
+        media: list[dict[str, str]] = []
+        visited: set[str] = set()
+
+        def _walk(current_folder_id: str, depth: int, folder_label: str) -> None:
+            if current_folder_id in visited:
+                return
+            visited.add(current_folder_id)
+
+            page_token: str | None = None
+            query = f"'{current_folder_id}' in parents and trashed = false"
+            while True:
+                response = (
+                    self._service.files()
+                    .list(
+                        q=query,
+                        pageSize=1000,
+                        fields="nextPageToken, files(id, name, mimeType)",
+                        pageToken=page_token,
+                    )
+                    .execute()
+                )
+                for item in response.get("files", []):
+                    file_id = item.get("id")
+                    name = item.get("name") or ""
+                    mime = item.get("mimeType") or ""
+                    if not file_id:
+                        continue
+                    if mime.startswith("image/") or mime.startswith("video/"):
+                        media.append(
+                            {
+                                "file_id": file_id,
+                                "name": name,
+                                "type": "image" if mime.startswith("image/") else "video",
+                                "mime_type": mime,
+                                "folder": folder_label,
+                            }
+                        )
+                    elif (
+                        mime == "application/vnd.google-apps.folder"
+                        and depth < max_depth
+                    ):
+                        child_label = (
+                            name if not folder_label else f"{folder_label}/{name}"
+                        )
+                        _walk(file_id, depth + 1, child_label)
+                page_token = response.get("nextPageToken")
+                if not page_token:
+                    break
+
+        _walk(folder_id, 0, "")
+        media.sort(
+            key=lambda item: (
+                item["folder"].lower(),
+                item["name"].lower(),
+                item["file_id"],
+            )
+        )
+        return media
+
     def get_file_metadata(self, file_id: str) -> dict[str, Any]:
         """Fetch metadata for a single Drive file by ID."""
         return (

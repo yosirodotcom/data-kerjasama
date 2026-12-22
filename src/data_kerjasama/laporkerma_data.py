@@ -33,6 +33,14 @@ def _format_form_date(iso_str: str) -> str:
     return f"{parsed.day:02d}-{parsed.month:02d}-{parsed.year}"
 
 
+def _format_jurusan_name(jurusan: str) -> str:
+    """Format a Jurusan name into LaporKerma Select2 search string."""
+    base = _JURUSAN_PREFIX_RE.sub("", jurusan.strip()).strip()
+    if base.isupper():
+        base = base.title()
+    return f"{base} (J)" if base else ""
+
+
 def _format_unit_name(unit_row: dict[str, str]) -> str:
     """Format N_unit row into LaporKerma Select2 search string."""
     kategori = unit_row.get("kategori", "").strip()
@@ -40,13 +48,17 @@ def _format_unit_name(unit_row: dict[str, str]) -> str:
     jurusan = unit_row.get("jurusan", "").strip()
 
     if kategori == "Jurusan":
-        base = _JURUSAN_PREFIX_RE.sub("", unit_name or jurusan).strip()
-        if base.isupper():
-            base = base.title()
-        return f"{base} (J)" if base else ""
+        return _format_jurusan_name(unit_name or jurusan)
     if kategori == "Program Studi":
         return _PRODI_PREFIX_RE.sub("", unit_name).strip()
     return unit_name
+
+
+def _format_unit_fallback(unit_row: dict[str, str]) -> str:
+    """Return parent Jurusan Select2 search string as fallback for a Program Studi."""
+    if unit_row.get("kategori", "").strip() == "Program Studi":
+        return _format_jurusan_name(unit_row.get("jurusan", ""))
+    return ""
 
 
 def _index_by_id(rows: list[dict[str, str]]) -> dict[str, dict[str, str]]:
@@ -224,6 +236,11 @@ def load_laporkerma_records(
             pic_nama, pic_jabatan = _resolve_afiliasi(
                 mmb.get("ref_pic_mitra", ""), afiliasi_by_id, person_by_id
             )
+            if not pic_nama:
+                pic_nama = ttd_nama
+                pic_jabatan = ttd_jabatan
+            elif not pic_jabatan and pic_nama == ttd_nama:
+                pic_jabatan = ttd_jabatan
             kat_id = m_row.get("kategori_mitra", "").strip()
             mitra_list.append(
                 {
@@ -251,6 +268,7 @@ def load_laporkerma_records(
         primary_keg = keg_list[0] if keg_list else {}
 
         unit_names: list[str] = []
+        unit_fallbacks: dict[str, str] = {}
         seen_units: set[str] = set()
         for kid in kegiatan_ids:
             for mup in units_by_kegiatan.get(kid, []):
@@ -261,13 +279,20 @@ def load_laporkerma_records(
                 if formatted and formatted not in seen_units:
                     seen_units.add(formatted)
                     unit_names.append(formatted)
+                    fb = _format_unit_fallback(u_row)
+                    if fb:
+                        unit_fallbacks[formatted] = fb
 
         if not unit_names:
             fallback_unit_id = tpk.get("ref_unit_polnep", "").strip()
             if fallback_unit_id in unit_by_id:
-                formatted = _format_unit_name(unit_by_id[fallback_unit_id])
+                u_row = unit_by_id[fallback_unit_id]
+                formatted = _format_unit_name(u_row)
                 if formatted:
                     unit_names.append(formatted)
+                    fb = _format_unit_fallback(u_row)
+                    if fb:
+                        unit_fallbacks[formatted] = fb
 
         ttd_polnep_nama, ttd_polnep_jab = _resolve_afiliasi(
             dok.get("ref_penandatangan", ""), afiliasi_by_id, person_by_id
@@ -279,6 +304,11 @@ def load_laporkerma_records(
             pic_polnep_nama, pic_polnep_jab = _resolve_afiliasi(
                 primary_keg.get("ref_pic", ""), afiliasi_by_id, person_by_id
             )
+        if not pic_polnep_nama:
+            pic_polnep_nama = ttd_polnep_nama
+            pic_polnep_jab = ttd_polnep_jab
+        elif not pic_polnep_jab and pic_polnep_nama == ttd_polnep_nama:
+            pic_polnep_jab = ttd_polnep_jab
         if not pic_polnep_jab:
             pic_polnep_jab = "Dosen"
 
@@ -322,6 +352,7 @@ def load_laporkerma_records(
                 "PIC_Polnep": pic_polnep_nama,
                 "Jabatan_PIC_Polnep": pic_polnep_jab,
                 "Unit_Pelaksana": unit_names,
+                "Unit_Pelaksana_Fallback": unit_fallbacks,
                 "Kegiatan": ruang_lingkup_by_id.get(
                     primary_keg.get("ref_ruang_lingkup", "").strip(), ""
                 ),

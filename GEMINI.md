@@ -137,6 +137,12 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
   - **Pengajuan Kerja Sama Baru (Opsi 2 / SPKSe masuk):** Cek apakah task mitra sudah ada di Notion DB `Dokumen Kerja Sama`; jika sudah ada, perbarui propertinya (`SPKSe = "__YES__"`, `Status = "In progress"`, `Jenis`, `Kegiatan`, `PIC Polnep`), dan jika belum ada, buat entri task baru di DB tersebut.
   - **Ambiguitas / Tidak Ditemukan:** Jika pencarian menemukan lebih dari satu kandidat task yang ambigu atau tidak menemukan task saat proses update, informasikan kepada pengguna terlebih dahulu sebelum mengubah atau membuat entri baru.
 
+### 8. Telegram Bot Bridge Check (MANDATORY)
+- **Pengecekan Status Bot (`@polnep_ks_bot`):** Pada awal percakapan baru maupun saat pengguna melanjutkan percakapan (setelah jeda/sesi baru), cek apakah proses `scripts\telegram_bridge.py` sedang berjalan dengan perintah PowerShell:
+  `Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $_.CommandLine -like '*telegram_bridge*' } | Select-Object -First 1 ProcessId`
+- **Jika aktif:** Lanjutkan menjawab permintaan pengguna seperti biasa tanpa perlu menambahkan pengingat.
+- **Jika belum aktif:** Informasikan secara singkat kepada pengguna bahwa bot Telegram (`@polnep_ks_bot`) belum aktif dan sertakan perintah untuk menjalankannya (`.venv\Scripts\python.exe scripts\telegram_bridge.py`).
+
 ---
 
 ## Project Stack & Commands
@@ -153,3 +159,4 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
   - `.venv\Scripts\python.exe -m data_kerjasama.cli check categories|mitra|person|trace` (Inspect reference enums, mitra history, person affiliations, and 4-source trace including SPKSe)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli staging validate|apply <md_path>` (Validate and apply Markdown staging to Drive, Sheets, TSV, and Firestore)
   - `.venv\Scripts\python.exe -m data_kerjasama.cli laporkerma list|show|login|fill|mark-done` (Otomasi pelaporan dokumen ke portal LaporKerma & update status ke Sheets, TSV, Firestore)
+  - `.venv\Scripts\python.exe scripts\telegram_bridge.py` (Menjalankan jembatan Telegram Bot `@polnep_ks_bot` ke Antigravity CLI lokal)

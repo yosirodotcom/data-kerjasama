@@ -139,6 +139,119 @@ def _clean_int_str(raw: Any) -> str:
         return str(raw).strip()
 
 
+_LEGAL_PREFIX_RE = re.compile(r"^(?:PT|CV|UD|Yayasan|Koperasi)\.?\s+", re.IGNORECASE)
+_LEGAL_SUFFIX_RE = re.compile(r"(?:,?\s*\b(?:Persero|Tbk)\.?)+$", re.IGNORECASE)
+_PAREN_GROUP_RE = re.compile(r"\s*\(([^)]+)\)\s*")
+
+
+def _collapse_spaces(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip(" ,.-")
+
+
+def _generate_mitra_search_variants(mitra_name: str, max_attempts: int = 5) -> list[str]:
+    """Generate up to max_attempts distinct Select2 search variants for a mitra name."""
+    raw = _collapse_spaces(mitra_name)
+    if not raw:
+        return []
+
+    candidates: list[str] = [raw]
+    without_parens = _collapse_spaces(_PAREN_GROUP_RE.sub(" ", raw))
+    if without_parens:
+        candidates.append(without_parens)
+
+    paren_match = _PAREN_GROUP_RE.search(raw)
+    if paren_match:
+        inner = _collapse_spaces(paren_match.group(1))
+        before = _collapse_spaces(raw[: paren_match.start()])
+        after = _collapse_spaces(raw[paren_match.end() :])
+        if inner and after:
+            candidates.append(_collapse_spaces(f"{inner} {after}"))
+
+    stripped_base = without_parens or raw
+    no_legal = _LEGAL_PREFIX_RE.sub("", stripped_base)
+    no_legal = _LEGAL_SUFFIX_RE.sub("", no_legal)
+    no_legal = _collapse_spaces(no_legal)
+    if no_legal:
+        candidates.append(no_legal)
+
+    if paren_match:
+        parens_removed_keep_text = _collapse_spaces(raw.replace("(", " ").replace(")", " "))
+        if parens_removed_keep_text:
+            candidates.append(parens_removed_keep_text)
+
+    unique: list[str] = []
+    seen: set[str] = set()
+    for cand in candidates:
+        key = cand.casefold()
+        if not key or key in seen:
+            continue
+        if key != raw.casefold() and len(cand.split()) < 2 and len(cand) < 6:
+            continue
+        seen.add(key)
+        unique.append(cand)
+        if len(unique) >= max_attempts:
+            break
+    return unique
+
+
+_MITRA_STOPWORDS = frozenset(
+    {
+        "pt",
+        "cv",
+        "ud",
+        "persero",
+        "tbk",
+        "yayasan",
+        "koperasi",
+        "dan",
+        "di",
+        "ke",
+        "dari",
+        "yang",
+        "of",
+        "the",
+        "and",
+    }
+)
+
+
+def _tokenize_mitra_text(text: str) -> list[str]:
+    return [t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in _MITRA_STOPWORDS]
+
+
+def _is_mitra_option_match(mitra_name: str, option_text: str) -> bool:
+    """Validate that a Select2 option matches the target mitra name and location."""
+    raw = _collapse_spaces(mitra_name)
+    opt_tokens = set(_tokenize_mitra_text(option_text))
+    if not raw or not opt_tokens:
+        return False
+
+    paren_match = _PAREN_GROUP_RE.search(raw)
+    if paren_match:
+        inner_tokens = _tokenize_mitra_text(paren_match.group(1))
+        after_tokens = _tokenize_mitra_text(raw[paren_match.end() :])
+        if inner_tokens and after_tokens:
+            acronym_loc = set(inner_tokens + after_tokens)
+            if acronym_loc.issubset(opt_tokens):
+                return True
+    else:
+        after_tokens = []
+
+    without_parens = _collapse_spaces(_PAREN_GROUP_RE.sub(" ", raw))
+    core_tokens = _tokenize_mitra_text(without_parens or raw)
+    if not core_tokens:
+        return False
+
+    if core_tokens[-1] not in opt_tokens:
+        return False
+    if after_tokens and not set(after_tokens).issubset(opt_tokens):
+        return False
+
+    matched = sum(1 for t in core_tokens if t in opt_tokens)
+    threshold = 1.0 if len(core_tokens) <= 2 else 0.75
+    return (matched / len(core_tokens)) >= threshold
+
+
 def _is_debug_chrome_running(port: int) -> bool:
     """Return True if a Chrome instance is listening on the DevTools port."""
     try:
@@ -974,11 +1087,23 @@ class LaporKermaBot:
         except Exception as exc:
             self.log(f"Gagal mengisi Partial Name '{partial_name}': {exc}")
 
+    def _close_select2(self, original_select: Any) -> None:
+        """Close a Select2 dropdown cleanly without sending Escape inside modals."""
+        assert self.driver is not None
+        try:
+            self.driver.execute_script(
+                "if (window.jQuery) { $(arguments[0]).select2('close'); }",
+                original_select,
+            )
+        except Exception:
+            pass
+
     def fill_select2_interaction(
         self, original_select: Any, value: str, *, confirm: bool = True
     ) -> None:
         assert self.driver is not None
         try:
+            is_multiple = original_select.get_attribute("multiple") is not None
             original_id = original_select.get_attribute("id")
             container = None
             if original_id:
@@ -1011,6 +1136,10 @@ class LaporKermaBot:
                     self.log(f"Select2 container tidak ditemukan untuk '{value}'")
                     return
 
+            if not is_multiple:
+                self._close_select2(original_select)
+                time.sleep(0.2)
+
             self.driver.execute_script(
                 "arguments[0].scrollIntoView({behavior: 'smooth', block: 'center'});",
                 container,
@@ -1023,22 +1152,20 @@ class LaporKermaBot:
 
             time.sleep(1.0)
             search_box = None
-            try:
-                active_elem = self.driver.switch_to.active_element
-                if active_elem.tag_name == "input" and "select2-search__field" in (
-                    active_elem.get_attribute("class") or ""
-                ):
-                    search_box = active_elem
-            except Exception:
-                pass
-
-            if not search_box:
+            if is_multiple:
+                try:
+                    search_box = container.find_element(
+                        By.CSS_SELECTOR, "input.select2-search__field"
+                    )
+                except Exception:
+                    pass
+            else:
                 try:
                     search_box = WebDriverWait(self.driver, 3).until(
                         EC.visibility_of_element_located(
                             (
                                 By.CSS_SELECTOR,
-                                "input.select2-search__field, .select2-search--dropdown input",
+                                ".select2-container--open .select2-search--dropdown input.select2-search__field, .select2-container--open .select2-search--dropdown input",
                             )
                         )
                     )
@@ -1091,8 +1218,36 @@ class LaporKermaBot:
         except Exception as exc:
             self.log(f"Interaksi Select2 gagal untuk '{value}': {exc}")
 
+    def find_and_select_mitra(
+        self, mitra_elem: Any, mitra_name: str, *, max_attempts: int = 5
+    ) -> bool:
+        """Try up to max_attempts name variants in Select2 to locate an existing mitra."""
+        variants = _generate_mitra_search_variants(mitra_name, max_attempts=max_attempts)
+        for idx, candidate in enumerate(variants, start=1):
+            self.log(
+                f"Mencari mitra (percobaan {idx}/{len(variants)}): '{candidate}'"
+            )
+            if self.fill_select2_pick_option(
+                mitra_elem,
+                candidate,
+                option_validator=lambda txt: _is_mitra_option_match(mitra_name, txt),
+            ):
+                self.log(
+                    f"Mitra '{mitra_name}' ditemukan menggunakan variasi '{candidate}'."
+                )
+                return True
+        self.log(
+            f"Mitra '{mitra_name}' tidak ditemukan setelah {len(variants)} alternatif: {variants}"
+        )
+        return False
+
     def fill_select2_pick_option(
-        self, original_select: Any, keyword: str, *, pick_last: bool = False
+        self,
+        original_select: Any,
+        keyword: str,
+        *,
+        pick_last: bool = False,
+        option_validator: Callable[[str], bool] | None = None,
     ) -> bool:
         """Type keyword into Select2 and pick the first or last valid option."""
         assert self.driver is not None
@@ -1112,6 +1267,7 @@ class LaporKermaBot:
                 )
             except Exception:
                 self.log(f"Tidak ada hasil Select2 muncul untuk '{keyword}'.")
+                self._close_select2(original_select)
                 return False
 
             no_result_phrases = (
@@ -1160,6 +1316,7 @@ class LaporKermaBot:
 
                     if any(p in lower_txt for p in no_result_phrases):
                         self.log(f"Select2 tidak menemukan data: '{txt}'")
+                        self._close_select2(original_select)
                         return False
                     if (
                         "loading-results" in opt_class
@@ -1179,9 +1336,28 @@ class LaporKermaBot:
 
             if not found_valid or not valid_opts:
                 self.log(f"Tidak ada opsi valid ditemukan untuk '{keyword}'.")
+                self._close_select2(original_select)
                 return False
 
-            target_opt = valid_opts[-1] if pick_last else valid_opts[0]
+            candidate_opts = valid_opts
+            if option_validator is not None:
+                matched_opts: list[Any] = []
+                rejected_texts: list[str] = []
+                for opt in valid_opts:
+                    opt_txt = (opt.get_attribute("textContent") or "").strip()
+                    if option_validator(opt_txt):
+                        matched_opts.append(opt)
+                    else:
+                        rejected_texts.append(opt_txt)
+                if not matched_opts:
+                    self.log(
+                        f"Opsi Select2 untuk '{keyword}' ditolak karena tidak cocok dengan mitra target: {rejected_texts[:3]}"
+                    )
+                    self._close_select2(original_select)
+                    return False
+                candidate_opts = matched_opts
+
+            target_opt = candidate_opts[-1] if pick_last else candidate_opts[0]
             target_text = (target_opt.get_attribute("textContent") or "").strip()
             self.log(f"Opsi dipilih: '{target_text}'")
             is_multiple = original_select.get_attribute("multiple") is not None
@@ -1276,29 +1452,35 @@ class LaporKermaBot:
     ) -> None:
         assert self.driver is not None
         try:
-            self.fill_select2_interaction(original_select, keyword, confirm=False)
+            clean_keyword = _collapse_spaces(keyword)
+            target_norm = _collapse_spaces(target_text).lower()
+            self.fill_select2_interaction(original_select, clean_keyword, confirm=False)
             WebDriverWait(self.driver, 5).until(
                 EC.presence_of_element_located(
-                    (By.CSS_SELECTOR, "li.select2-results__option")
+                    (By.CSS_SELECTOR, ".select2-container--open li.select2-results__option, li.select2-results__option")
                 )
             )
             options = self.driver.find_elements(
-                By.CSS_SELECTOR, "li.select2-results__option"
+                By.CSS_SELECTOR, ".select2-container--open li.select2-results__option"
             )
-            target_norm = target_text.strip().lower()
+            if not options:
+                options = self.driver.find_elements(
+                    By.CSS_SELECTOR, "li.select2-results__option"
+                )
             exact = next(
-                (opt for opt in options if opt.text.strip().lower() == target_norm),
+                (opt for opt in options if _collapse_spaces(opt.text).lower() == target_norm),
                 None,
             )
             chosen = exact or next(
-                (opt for opt in options if target_norm in opt.text.lower()),
+                (opt for opt in options if target_norm in _collapse_spaces(opt.text).lower()),
                 None,
             )
             if chosen is not None:
-                chosen_label = chosen.text.strip()
+                chosen_label = _collapse_spaces(chosen.text)
                 chosen.click()
                 self.log(f"Terpilih: {chosen_label}")
                 return
+            self._close_select2(original_select)
             self.log(f"Opsi '{target_text}' tidak ditemukan.")
         except Exception as exc:
             self.log(f"Search & Click gagal untuk '{target_text}': {exc}")
@@ -1828,6 +2010,8 @@ class LaporKermaBot:
             base_p1 = "penggiat[0]"
             self.fill_element_by_name(f"{base_p1}[alamat]", DEFAULT_ALAMAT_POLNEP)
 
+            selected_units: set[str] = set()
+            unit_fallbacks: dict[str, str] = record.get("Unit_Pelaksana_Fallback", {})
             for unit in record.get("Unit_Pelaksana", []):
                 try:
                     pick_last = "(J)" in unit
@@ -1835,9 +2019,25 @@ class LaporKermaBot:
                     unit_select = self.driver.find_element(
                         By.NAME, "penggiat[0][pelaksana][]"
                     )
-                    self.fill_select2_pick_option(
+                    selected = self.fill_select2_pick_option(
                         unit_select, keyword, pick_last=pick_last
                     )
+                    if selected:
+                        selected_units.add(unit)
+                    else:
+                        fallback = unit_fallbacks.get(unit, "")
+                        if fallback and fallback not in selected_units:
+                            self.log(
+                                f"Unit Pelaksana '{unit}' tidak ditemukan di Select2; "
+                                f"fallback ke level jurusan '{fallback}'..."
+                            )
+                            fb_ok = self.fill_select2_pick_option(
+                                unit_select,
+                                fallback.replace("(J)", "").strip(),
+                                pick_last=("(J)" in fallback),
+                            )
+                            if fb_ok:
+                                selected_units.add(fallback)
                     time.sleep(0.5)
                 except Exception as exc:
                     self.log(f"Gagal mengisi Unit Pelaksana '{unit}': {exc}")
@@ -1894,7 +2094,9 @@ class LaporKermaBot:
                     mitra_elem = self.driver.find_element(
                         By.NAME, f"{base_name}[id_institusi]"
                     )
-                    mitra_found = self.fill_select2_pick_option(mitra_elem, mitra_name)
+                    mitra_found = self.find_and_select_mitra(
+                        mitra_elem, mitra_name, max_attempts=5
+                    )
                 except Exception as exc:
                     self.log(f"Pemilihan mitra '{mitra_name}' gagal: {exc}")
 
