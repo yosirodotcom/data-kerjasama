@@ -37,6 +37,7 @@ from data_kerjasama.laporkerma_data import (
     load_laporkerma_records,
     mark_laporkerma_status,
 )
+from data_kerjasama.spkse_comments import sync_spkse_comments_to_tasks
 from data_kerjasama.staging import apply_staging, validate_staging
 from data_kerjasama.tasks_client import TasksClient, build_drafting_notes
 from data_kerjasama.trace import trace_entity
@@ -385,6 +386,22 @@ def _build_parser() -> argparse.ArgumentParser:
     t_log.add_argument("task_id", help="Task ID.")
     t_log.add_argument("message", help="Progress log message.")
     t_log.add_argument("--posisi", help="Optional updated Posisi Dokumen.")
+
+    t_spkse = tasks_sub.add_parser(
+        "check-spkse-comments",
+        help="Scan SPKSe Google Docs (2026+) for unanswered comments and optionally sync to Drafting Dokumen.",
+    )
+    t_spkse.add_argument(
+        "--sync",
+        action="store_true",
+        help="Write matched comments into Google Tasks Drafting Dokumen notes.",
+    )
+    t_spkse.add_argument(
+        "--min-year",
+        type=int,
+        default=2026,
+        help="Minimum SPKSe year folder to scan (default: 2026).",
+    )
 
     cal_parser = subparsers.add_parser("calendar", help="Google Calendar operations.")
     cal_sub = cal_parser.add_subparsers(dest="calendar_command", required=True)
@@ -1019,6 +1036,30 @@ def _handle_tasks(args: argparse.Namespace) -> None:
             posisi_dokumen=args.posisi,
         )
         print(f"Logged in '{tl['title']}': {updated.get('title', '')} [id: {updated['id']}]")
+    elif cmd == "check-spkse-comments":
+        result = sync_spkse_comments_to_tasks(
+            min_year=args.min_year, apply=args.sync
+        )
+        folders = ", ".join(f["name"] for f in result["year_folders"]) or "(none)"
+        print(f"Scanned SPKSe year folders: {folders}")
+        print(f"Total pending unanswered comments: {result['total_pending']}")
+        if result["matched"]:
+            print(f"\n=== Matched to Drafting Dokumen ({len(result['matched'])} tasks) ===")
+            for m in result["matched"]:
+                tag = " [SYNCED]" if m["updated"] else ""
+                print(f"- {m['task_title']}{tag}")
+                for c in m["comments"]:
+                    print(f"    [{c['timestamp_wib']}] {c['author']}: {c['content']}")
+                    print(f"    {c['url']}")
+        if result["unmatched"]:
+            print(f"\n=== Unmatched SPKSe Docs ({len(result['unmatched'])} docs) ===")
+            for u in result["unmatched"]:
+                print(f"- [{u['year']}] {u['file_name']} ({len(u['comments'])} comments)")
+                for c in u["comments"]:
+                    print(f"    [{c['timestamp_wib']}] {c['author']}: {c['content']}")
+                    print(f"    {c['url']}")
+        if result["cleared_tasks"]:
+            print(f"\nCleared stale comments from: {', '.join(result['cleared_tasks'])}")
 
 
 def _format_event_dates(event: dict[str, Any]) -> str:
