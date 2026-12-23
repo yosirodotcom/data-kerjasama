@@ -16,7 +16,7 @@ TASK_LIST_RUTIN = "Task Rutin"
 TASK_LIST_DRAFTING = "Drafting Dokumen"
 TASK_LIST_PENAWARAN = "Penawaran Kerja Sama"
 
-DRAFTING_SUBTASKS: tuple[str, ...] = (
+DRAFTING_SUBTASKS_NON_PKS: tuple[str, ...] = (
     "Surat Permohonan Kerja Sama (SPKSe)",
     "Data Mitra Lengkap",
     "Drafting",
@@ -27,10 +27,22 @@ DRAFTING_SUBTASKS: tuple[str, ...] = (
     "Distribusi Dokumen",
     "Database (KSP App)",
     "LaporKerma",
+)
+
+PKS_ONLY_SUBTASKS: tuple[str, ...] = (
     "Laporan Kegiatan",
     "LaporKerma Kegiatan",
     "Survey",
 )
+
+DRAFTING_SUBTASKS: tuple[str, ...] = DRAFTING_SUBTASKS_NON_PKS + PKS_ONLY_SUBTASKS
+
+
+def get_drafting_subtasks(jenis: str = "PKS") -> tuple[str, ...]:
+    """Return 13 subtasks for PKS, or 10 subtasks (excluding Laporan/Survey) for non-PKS."""
+    if "pks" in (jenis or "").casefold():
+        return DRAFTING_SUBTASKS
+    return DRAFTING_SUBTASKS_NON_PKS
 
 
 def format_wib_timestamp(dt: datetime | None = None) -> str:
@@ -243,14 +255,17 @@ class TasksClient:
         tasklist_id: str,
         parent_id: str,
         completed_titles: set[str] | None = None,
+        jenis: str = "PKS",
     ) -> list[dict[str, Any]]:
-        """Insert the 13 standard Drafting Dokumen subtasks in chronological order.
+        """Insert standard Drafting Dokumen subtasks in chronological order.
 
+        PKS gets all 13 subtasks; non-PKS (MoU, PSM, Kontrak, etc.) gets 10 subtasks
+        without Laporan Kegiatan, LaporKerma Kegiatan, and Survey.
         Google Tasks inserts new subtasks at the top, so we insert in reverse order.
         """
         done = completed_titles or set()
         created: list[dict[str, Any]] = []
-        for title in reversed(DRAFTING_SUBTASKS):
+        for title in reversed(get_drafting_subtasks(jenis)):
             status = "completed" if title in done else "needsAction"
             created.append(
                 self.add_task(
@@ -282,11 +297,17 @@ class TasksClient:
             body["due"] = _to_rfc3339_due(due)
         if status is not None:
             body["status"] = status
+            if status == "needsAction":
+                body["completed"] = None
         return (
             self._service.tasks()
             .patch(tasklist=tasklist_id, task=task_id, body=body)
             .execute()
         )
+
+    def delete_task(self, tasklist_id: str, task_id: str) -> None:
+        """Delete a task or subtask from a task list."""
+        self._service.tasks().delete(tasklist=tasklist_id, task=task_id).execute()
 
     def complete_task(self, tasklist_id: str, task_id: str) -> dict[str, Any]:
         """Mark a task as completed."""

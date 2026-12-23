@@ -121,7 +121,7 @@ To maintain a clean, modular, and maintainable codebase, **all new development**
 - **Catatan:** Proyek ini **tidak lagi menggunakan Notion** untuk tracking tugas/jadwal. Seluruh catatan tugas dikelola di **Google Tasks**, dan jadwal pejabat di **Google Calendar**.
 - **Google Tasks (3 Task Lists):**
   - `Task Rutin` — tugas rutin & operasional harian/bulanan Unit Kerja Sama.
-  - `Drafting Dokumen` — tracking pengajuan/drafting/pelaporan dokumen kerja sama dengan **13 subtask standar** per dokumen (`Surat Permohonan Kerja Sama (SPKSe)`, `Data Mitra Lengkap`, `Drafting`, `Draft Direviu PIC/Mitra`, `TTD Mitra`, `TTD Polnep`, `Scan Dokumen`, `Distribusi Dokumen`, `Database (KSP App)`, `LaporKerma`, `Laporan Kegiatan`, `LaporKerma Kegiatan`, `Survey`).
+  - `Drafting Dokumen` — tracking pengajuan/drafting/pelaporan dokumen kerja sama dengan **13 subtask standar untuk PKS** (`Surat Permohonan Kerja Sama (SPKSe)`, `Data Mitra Lengkap`, `Drafting`, `Draft Direviu PIC/Mitra`, `TTD Mitra`, `TTD Polnep`, `Scan Dokumen`, `Distribusi Dokumen`, `Database (KSP App)`, `LaporKerma`, `Laporan Kegiatan`, `LaporKerma Kegiatan`, `Survey`), dan **10 subtask untuk selain PKS** (`MoU`, `PSM`, `Kontrak`, dll. — tanpa `Laporan Kegiatan`, `LaporKerma Kegiatan`, dan `Survey`).
   - `Penawaran Kerja Sama` — prospek & penawaran kerja sama yang sedang berjalan.
 - **Google Calendar (1 Kalender Sekunder, zona waktu `Asia/Pontianak`):**
   - `Jadwal Pejabat Off Duty` — jadwal dinas luar / tidak berada di tempat (mendukung rentang tanggal all-day).

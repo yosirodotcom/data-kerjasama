@@ -1002,8 +1002,10 @@ def _handle_tasks(args: argparse.Namespace) -> None:
         due_part = f" (due: {due})" if due else ""
         print(f"Created in '{tl['title']}': {created['title']}{due_part} [id: {created['id']}]")
         if args.with_checklist and not args.parent:
-            subs = client.add_drafting_subtasks(tl["id"], created["id"])
-            print(f"  Added {len(subs)} standard Drafting Dokumen subtasks.")
+            subs = client.add_drafting_subtasks(
+                tl["id"], created["id"], jenis=args.jenis
+            )
+            print(f"  Added {len(subs)} standard Drafting Dokumen subtasks ({args.jenis}).")
     elif cmd == "update":
         tl = client.get_tasklist_by_title(args.list_name)
         if not tl:
