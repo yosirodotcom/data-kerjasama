@@ -346,7 +346,7 @@ def handle_message(
     if cmd in {"/start", "/help"}:
         help_text = (
             "Asisten Antigravity Lokal (Polnep)\n\n"
-            "Kirim pesan teks biasa untuk bertanya data kerja sama, cek/tambah task Notion, "
+            "Kirim pesan teks biasa untuk bertanya data kerja sama, cek/tambah task Google Tasks & jadwal Google Calendar, "
             "atau menjalankan perintah di workspace.\n\n"
             "Perintah tersedia:\n"
             "/new — Mulai percakapan (conversation) baru\n"

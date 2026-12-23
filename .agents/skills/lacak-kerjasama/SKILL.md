@@ -1,9 +1,9 @@
 ---
 name: lacak-kerjasama
 description: >-
-  Pelacakan lintas 4 sumber (Database Kerja Sama, SPKSe Google Drive, Notion Unit
-  Kerja Sama, dan WhatsApp MCP) untuk mengetahui pengajuan, riwayat, atau status
-  kerja sama atas nama dosen/PIC/person maupun mitra tertentu. Gunakan skill ini
+  Pelacakan lintas 4 sumber (Database Kerja Sama, SPKSe Google Drive, Google Tasks,
+  dan WhatsApp MCP) untuk mengetahui pengajuan, riwayat, atau status kerja sama
+  atas nama dosen/PIC/person maupun mitra tertentu. Gunakan skill ini saat
   saat pengguna menanyakan apakah seseorang atau suatu mitra pernah/sedang
   mengajukan kerja sama, atau meminta rekap status pengajuan kerja sama.
 ---
@@ -22,9 +22,14 @@ Setiap kali pengguna menanyakan riwayat, pengajuan, atau status kerja sama untuk
    - **Folder SPKSe di Google Drive** (`1GtFWliU7r3d-8WNDVISBP_-k5q8Tn8ed` dan subfolder tahun seperti `2026` / `1Cf5Ns10T7Oj8MbxfRwJipuu6wEvzCSyb`, kecuali `Bin`) melalui `fullText search`, lalu mengekspor isi Google Docs kandidat untuk mendeteksi apakah dokumen masih berupa **`TEMPLATE KOSONG`** atau sudah **`TERISI`** (beserta `Pemohon`, `Mitra`, `Kegiatan`, dan perkiraan peran).
    - Jika ejaan nama bervariasi (mis. `Aditya` vs `Adithya`), sertakan `--alias` jika perlu.
 
-2. **Notion `Unit Kerja Sama` (via Notion MCP)**
-   - Panggil `notion-search` dengan `page_url: "https://app.notion.com/p/46f9795426f54cfa9893be709f6fb07e"` untuk kata kunci nama/mitra (dan varian ejaannya).
-   - Untuk setiap halaman yang ditemukan (mis. di database `Dokumen Kerja Sama` atau `Penawaran Kerja Sama`), panggil `notion-fetch` untuk membaca `Status`, `Jenis`, `Kegiatan`, `Inisiasi`, `PIC Polnep`, checklist (`SPKSe`, `Drafting`, `Data Mitra Lengkap`, `KSP App`, `LaporKerma`), tanggal pembuatan/edit, dan log kerjaan.
+2. **Google Tasks (`Drafting Dokumen`, `Penawaran Kerja Sama`, `Task Rutin`)**
+   - Jalankan perintah CLI berikut untuk memeriksa seluruh tugas aktif maupun selesai:
+     ```powershell
+     .venv\Scripts\python.exe -m data_kerjasama.cli tasks list "Drafting Dokumen" --all
+     .venv\Scripts\python.exe -m data_kerjasama.cli tasks list "Penawaran Kerja Sama" --all
+     .venv\Scripts\python.exe -m data_kerjasama.cli tasks list "Task Rutin" --all
+     ```
+   - Periksa task dan subtask terkait nama/mitra (dan varian ejaannya): `Status`, `Kegiatan`, `PIC Polnep`, tanggal jatuh tempo, metadata di `notes`, serta progres 13 subtask (`Surat Permohonan Kerja Sama (SPKSe)`, `Data Mitra Lengkap`, `Drafting`, `Database (KSP App)`, `LaporKerma`, dll.).
 
 3. **WhatsApp (via WhatsApp MCP `whatsapp`)**
    - Panggil `search_contacts` dan `list_chats` untuk mencari kontak/ruang chat terkait.
@@ -32,10 +37,10 @@ Setiap kali pengguna menanyakan riwayat, pengajuan, atau status kerja sama untuk
    - Panggil `list_messages` / `get_message_context` pada chat relevan untuk melihat percakapan terkini dan apakah ada chat/pertanyaan yang belum dibalas.
 
 4. **Sintesis & Penyajian Hasil (Wajib Rapi & Akurat)**
-   - Sajikan hasil terstruktur menjadi **4 bagian sumber** (`Database Kerja Sama`, `SPKSe Google Drive`, `Notion Unit Kerja Sama`, `WhatsApp`).
+   - Sajikan hasil terstruktur menjadi **4 bagian sumber** (`Database Kerja Sama`, `SPKSe Google Drive`, `Google Tasks`, `WhatsApp`).
    - Format seluruh tanggal menggunakan **`dd-MMM-YYYY`** (singkatan bulan Indonesia 3 huruf: `Jan`, `Feb`, `Mar`, `Apr`, `Mei`, `Jun`, `Jul`, `Agt`, `Sep`, `Okt`, `Nov`, `Des`).
    - Tambahkan bagian **`Kesenjangan / Tindak Lanjut Antar Sumber`** untuk menyoroti temuan lintas sumber, misalnya:
-     - Kartu Notion berstatus `Stagnan` namun SPKSe di Drive masih `TEMPLATE KOSONG`.
-     - SPKSe sudah terisi penuh tetapi belum ada kartu di Notion atau belum masuk ke Database Kerja Sama.
+     - Task Google Tasks berstatus `Stagnan` namun SPKSe di Drive masih `TEMPLATE KOSONG`.
+     - SPKSe sudah terisi penuh tetapi belum ada task di Google Tasks atau belum masuk ke Database Kerja Sama.
      - Seseorang tercatat di `M_unit_pelaksana` / tim pelaksana SPKSe yang diajukan oleh pemohon lain.
      - Adanya pesan WhatsApp terkait yang masih menunggu balasan.

@@ -5,9 +5,14 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Sequence
 
+from data_kerjasama.calendar_client import (
+    CALENDAR_PEJABAT_OFF_DUTY,
+    CalendarClient,
+)
 from data_kerjasama.checks import (
     find_mitra,
     find_person,
@@ -33,6 +38,7 @@ from data_kerjasama.laporkerma_data import (
     mark_laporkerma_status,
 )
 from data_kerjasama.staging import apply_staging, validate_staging
+from data_kerjasama.tasks_client import TasksClient, build_drafting_notes
 from data_kerjasama.trace import trace_entity
 from data_kerjasama.tsv_sync import pull_all_tables
 
@@ -332,6 +338,100 @@ def _build_parser() -> argparse.ArgumentParser:
     lk_add_mitra.add_argument("--folder-id", help="Drive folder ID containing Sheets.")
     lk_add_mitra.add_argument("--data-dir", help="Local directory containing TSV files.")
 
+    tasks_parser = subparsers.add_parser("tasks", help="Google Tasks operations.")
+    tasks_sub = tasks_parser.add_subparsers(dest="tasks_command", required=True)
+
+    tasks_sub.add_parser("lists", help="List all Google Task Lists.")
+
+    t_list = tasks_sub.add_parser("list", help="List tasks in a named Task List.")
+    t_list.add_argument("list_name", help="Task List title.")
+    t_list.add_argument(
+        "--all",
+        action="store_true",
+        help="Include completed tasks.",
+    )
+
+    t_add = tasks_sub.add_parser("add", help="Add a task to a Task List.")
+    t_add.add_argument("list_name", help="Task List title (created if missing).")
+    t_add.add_argument("title", help="Task title.")
+    t_add.add_argument("--notes", default="", help="Optional task notes.")
+    t_add.add_argument("--due", help="Optional due date (YYYY-MM-DD).")
+    t_add.add_argument("--parent", help="Optional parent task ID to create a subtask.")
+    t_add.add_argument(
+        "--with-checklist",
+        action="store_true",
+        help="Automatically attach the 13 standard Drafting Dokumen subtasks.",
+    )
+    t_add.add_argument("--jenis", default="PKS", help="Document type (e.g. PKS, MoU, PSM).")
+    t_add.add_argument("--inisiasi", default="", help="Initiator ('Mitra' or Polnep unit).")
+    t_add.add_argument("--pic-polnep", dest="pic_polnep", default="", help="PIC Polnep name.")
+    t_add.add_argument("--pic-mitra", dest="pic_mitra", default="", help="PIC Mitra name.")
+
+    t_update = tasks_sub.add_parser("update", help="Update fields on a task.")
+    t_update.add_argument("list_name", help="Task List title.")
+    t_update.add_argument("task_id", help="Task ID.")
+    t_update.add_argument("--title", help="New task title.")
+    t_update.add_argument("--notes", help="New task notes.")
+    t_update.add_argument("--due", help="New due date (YYYY-MM-DD).")
+
+    t_done = tasks_sub.add_parser("done", help="Mark a task as completed.")
+    t_done.add_argument("list_name", help="Task List title.")
+    t_done.add_argument("task_id", help="Task ID.")
+
+    t_log = tasks_sub.add_parser(
+        "log", help="Append a timestamped progress log entry to a task's notes."
+    )
+    t_log.add_argument("list_name", help="Task List title.")
+    t_log.add_argument("task_id", help="Task ID.")
+    t_log.add_argument("message", help="Progress log message.")
+    t_log.add_argument("--posisi", help="Optional updated Posisi Dokumen.")
+
+    cal_parser = subparsers.add_parser("calendar", help="Google Calendar operations.")
+    cal_sub = cal_parser.add_subparsers(dest="calendar_command", required=True)
+
+    cal_sub.add_parser("lists", help="List accessible Google Calendars.")
+
+    c_list = cal_sub.add_parser("list", help="List upcoming calendar events.")
+    c_list.add_argument(
+        "--calendar",
+        default=CALENDAR_PEJABAT_OFF_DUTY,
+        help=f"Calendar name (default: {CALENDAR_PEJABAT_OFF_DUTY}).",
+    )
+    c_list.add_argument(
+        "--from",
+        dest="time_from",
+        default=date.today().isoformat(),
+        help="Start date filter YYYY-MM-DD (default: today).",
+    )
+    c_list.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum number of events (default: 50).",
+    )
+
+    c_add = cal_sub.add_parser("add", help="Add an all-day event to a calendar.")
+    c_add.add_argument("summary", help="Event title/summary.")
+    c_add.add_argument("--start", required=True, help="Start date (YYYY-MM-DD).")
+    c_add.add_argument(
+        "--end",
+        help="Inclusive end date (YYYY-MM-DD, defaults to --start).",
+    )
+    c_add.add_argument(
+        "--calendar",
+        default=CALENDAR_PEJABAT_OFF_DUTY,
+        help=f"Calendar name (default: {CALENDAR_PEJABAT_OFF_DUTY}).",
+    )
+    c_add.add_argument("--desc", default="", help="Optional event description.")
+
+    c_del = cal_sub.add_parser("delete", help="Delete an event from a calendar.")
+    c_del.add_argument("event_id", help="Event ID.")
+    c_del.add_argument(
+        "--calendar",
+        default=CALENDAR_PEJABAT_OFF_DUTY,
+        help=f"Calendar name (default: {CALENDAR_PEJABAT_OFF_DUTY}).",
+    )
+
     return parser
 
 
@@ -602,7 +702,7 @@ def _handle_check(args: argparse.Namespace) -> None:
                     print(f"    inspection_error={item['inspection_error']}")
 
         print(
-            "\n[Reminder] Lanjutkan pengecekan Notion (Unit Kerja Sama) & WhatsApp MCP sesuai skill lacak-kerjasama."
+            "\n[Reminder] Lanjutkan pengecekan Google Tasks (Drafting Dokumen / Penawaran Kerja Sama / Task Rutin) & WhatsApp MCP sesuai skill lacak-kerjasama."
         )
 
 
@@ -813,6 +913,171 @@ def _handle_laporkerma(args: argparse.Namespace) -> None:
         )
 
 
+def _format_due_display(due_str: str | None) -> str:
+    if not due_str:
+        return ""
+    return format_date_id(due_str[:10])
+
+
+def _handle_tasks(args: argparse.Namespace) -> None:
+    client = TasksClient()
+    cmd = args.tasks_command
+    if cmd == "lists":
+        items = client.list_tasklists()
+        if not items:
+            print("No task lists found.")
+            return
+        for tl in items:
+            print(f"{tl['id']}\t{tl.get('title', '')}")
+    elif cmd == "list":
+        tl = client.get_tasklist_by_title(args.list_name)
+        if not tl:
+            print(f"Task list not found: {args.list_name}")
+            sys.exit(1)
+        tasks = client.list_tasks(tl["id"], show_completed=args.all)
+        parents: list[dict[str, Any]] = []
+        children_by_parent: dict[str, list[dict[str, Any]]] = {}
+        for t in tasks:
+            pid = t.get("parent")
+            if pid:
+                children_by_parent.setdefault(pid, []).append(t)
+            else:
+                parents.append(t)
+        total_subtasks = sum(len(v) for v in children_by_parent.values())
+        sub_info = f", {total_subtasks} subtasks" if total_subtasks else ""
+        print(f"=== {tl['title']} ({len(parents)} tasks{sub_info}) ===")
+        for t in parents:
+            mark = "[x]" if t.get("status") == "completed" else "[ ]"
+            due = _format_due_display(t.get("due"))
+            due_part = f" (due: {due})" if due else ""
+            print(f"{mark} {t.get('title', '')}{due_part}  [id: {t['id']}]")
+            notes = (t.get("notes") or "").strip()
+            if notes:
+                first_line = notes.splitlines()[0]
+                if len(notes.splitlines()) > 1:
+                    first_line += " ..."
+                print(f"    {first_line}")
+            subs = sorted(
+                children_by_parent.get(t["id"], []),
+                key=lambda s: s.get("position", ""),
+            )
+            for sub in subs:
+                smark = "[x]" if sub.get("status") == "completed" else "[ ]"
+                print(f"  └─ {smark} {sub.get('title', '')}  [id: {sub['id']}]")
+    elif cmd == "add":
+        tl = client.get_or_create_tasklist(args.list_name)
+        notes = args.notes
+        if args.with_checklist and not args.parent and not notes.strip():
+            notes = build_drafting_notes(
+                jenis=args.jenis,
+                inisiasi=args.inisiasi,
+                pic_polnep=args.pic_polnep,
+                pic_mitra=args.pic_mitra,
+            )
+        created = client.add_task(
+            tl["id"],
+            args.title,
+            notes=notes,
+            due=args.due,
+            parent=args.parent,
+        )
+        due = _format_due_display(created.get("due"))
+        due_part = f" (due: {due})" if due else ""
+        print(f"Created in '{tl['title']}': {created['title']}{due_part} [id: {created['id']}]")
+        if args.with_checklist and not args.parent:
+            subs = client.add_drafting_subtasks(tl["id"], created["id"])
+            print(f"  Added {len(subs)} standard Drafting Dokumen subtasks.")
+    elif cmd == "update":
+        tl = client.get_tasklist_by_title(args.list_name)
+        if not tl:
+            print(f"Task list not found: {args.list_name}")
+            sys.exit(1)
+        updated = client.update_task(
+            tl["id"],
+            args.task_id,
+            title=args.title,
+            notes=args.notes,
+            due=args.due,
+        )
+        print(f"Updated in '{tl['title']}': {updated.get('title', '')} [id: {updated['id']}]")
+    elif cmd == "done":
+        tl = client.get_tasklist_by_title(args.list_name)
+        if not tl:
+            print(f"Task list not found: {args.list_name}")
+            sys.exit(1)
+        updated = client.complete_task(tl["id"], args.task_id)
+        print(f"Completed in '{tl['title']}': {updated.get('title', '')} [id: {updated['id']}]")
+    elif cmd == "log":
+        tl = client.get_tasklist_by_title(args.list_name)
+        if not tl:
+            print(f"Task list not found: {args.list_name}")
+            sys.exit(1)
+        updated = client.append_log(
+            tl["id"],
+            args.task_id,
+            message=args.message,
+            posisi_dokumen=args.posisi,
+        )
+        print(f"Logged in '{tl['title']}': {updated.get('title', '')} [id: {updated['id']}]")
+
+
+def _format_event_dates(event: dict[str, Any]) -> str:
+    start = event.get("start", {})
+    end = event.get("end", {})
+    if "date" in start:
+        start_d = date.fromisoformat(start["date"])
+        end_raw = end.get("date")
+        if end_raw:
+            end_inclusive = date.fromisoformat(end_raw) - timedelta(days=1)
+            if end_inclusive > start_d:
+                return f"{format_date_id(start_d)} s.d. {format_date_id(end_inclusive)}"
+        return format_date_id(start_d)
+    start_dt = start.get("dateTime", "")
+    return start_dt
+
+
+def _handle_calendar(args: argparse.Namespace) -> None:
+    client = CalendarClient()
+    cmd = args.calendar_command
+    if cmd == "lists":
+        items = client.list_calendars()
+        for cal in items:
+            primary = " (primary)" if cal.get("primary") else ""
+            print(f"{cal['id']}\t{cal.get('summary', '')}{primary}")
+    elif cmd == "list":
+        cal = client.get_calendar_by_summary(args.calendar)
+        if not cal:
+            print(f"Calendar not found: {args.calendar}")
+            sys.exit(1)
+        events = client.list_events(
+            cal["id"], time_min=args.time_from, max_results=args.limit
+        )
+        print(f"=== {cal['summary']} ({len(events)} events from {format_date_id(args.time_from)}) ===")
+        for ev in events:
+            when = _format_event_dates(ev)
+            print(f"- {when} | {ev.get('summary', '')} [id: {ev['id']}]")
+            desc = (ev.get("description") or "").strip()
+            if desc:
+                print(f"    {desc.splitlines()[0]}")
+    elif cmd == "add":
+        cal = client.get_or_create_calendar(args.calendar)
+        ev = client.add_all_day_event(
+            cal["id"],
+            args.summary,
+            start_date=args.start,
+            end_date=args.end,
+            description=args.desc,
+        )
+        print(f"Created in '{cal['summary']}': {_format_event_dates(ev)} | {ev.get('summary', '')} [id: {ev['id']}]")
+    elif cmd == "delete":
+        cal = client.get_calendar_by_summary(args.calendar)
+        if not cal:
+            print(f"Calendar not found: {args.calendar}")
+            sys.exit(1)
+        client.delete_event(cal["id"], args.event_id)
+        print(f"Deleted event {args.event_id} from '{cal['summary']}'.")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse CLI arguments and dispatch commands."""
     parser = _build_parser()
@@ -858,6 +1123,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         _handle_staging(args)
     elif args.command == "laporkerma":
         _handle_laporkerma(args)
+    elif args.command == "tasks":
+        _handle_tasks(args)
+    elif args.command == "calendar":
+        _handle_calendar(args)
 
 
 if __name__ == "__main__":

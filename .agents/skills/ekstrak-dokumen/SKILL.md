@@ -5,7 +5,7 @@ description: >-
   resmi (MoU/PKS/PSM/IA/Kontrak), surat permohonan kerja sama (PDF/surat masuk),
   SPKSe (Google Docs), maupun data/informasi dari WhatsApp—menjadi file staging
   Markdown (beserta tracker data kurang) untuk direviu pengguna sebelum di-sync ke
-  Google Drive, Google Sheets, TSV lokal, Cloud Firestore, dan Notion. Gunakan skill
+  Google Drive, Google Sheets, TSV lokal, Cloud Firestore, dan Google Tasks. Gunakan skill
   ini saat pengguna meminta ekstraksi dokumen atau data pengajuan/kerja sama (mis.
   "tolong ekstrak dokumen ini", "ekstrak PDF/GDoc ini", "ekstrak dari WA").
 ---
@@ -64,7 +64,7 @@ Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokume
      - `indikator_kinerja`: `Dosen di luar kampus` | `Kemitraan Program Studi` | `Kesiapan kerja lulusan` | `Kualifikasi dosen` | `Mahasiswa di luar kampus` | `Penerapan riset dosen` | `Persentase Prodi bekerjasama dengan mitra`.
    - **Aturan Foto Kegiatan (`T_kegiatan.foto_kegiatan`):** Jika di bagian lampiran SPKSe tersedia foto/tautan dokumentasi kegiatan (termasuk gambar yang tertanam di Google Doc — dapat diekspor sebagai `application/zip` — maupun tautan dokumentasi), ambil cukup **1 foto kegiatan terbaik** (bukan logo), unggah ke folder `T_kegiatan_Images` (`1kR0pcQ7TVPKLs6mV4aM2bQy1I3CrV2SV`) dengan penamaan AppSheet `<id_kegiatan>.foto_kegiatan.<HHMMSS>.<ext>` (disarankan `.jpg` atau `.png`), lalu isikan nilai `T_kegiatan_Images/<nama_file>` pada kolom `T_kegiatan.foto_kegiatan`.
    - **Aturan Logo Mitra (`T_mitra.logo`):** Setiap menambah mitra baru (`T_mitra` `INSERT`) atau memperbarui mitra eksisting yang kolom `logo`-nya masih kosong (`T_mitra` `UPDATE`), gunakan gambar/logo dari pengguna bila tersedia. Jika pengguna tidak memberikan logo, carikan logo resmi mitra melalui internet (format `.png`/`.jpg` yang jelas dan resmi), unggah ke folder `T_mitra_Images` (`18qS1BV0mgXIBePZhRF4E5YlvIhDLx2NH`) dengan penamaan AppSheet `<id_mitra>.logo.<HHMMSS>.<ext>`, lalu isikan `T_mitra_Images/<nama_file>` pada kolom `T_mitra.logo`. Jika memang tidak ditemukan logo resmi mitra, kosongkan saja kolom `T_mitra.logo`.
-   - **Standar Kelengkapan Data Mitra, Person, & `Data Mitra Lengkap` (Notion):**
+   - **Standar Kelengkapan Data Mitra, Person, & `Data Mitra Lengkap` (Google Tasks):**
      - **`T_mitra`:**
        - `sub_kategori_mitra`: bantu isikan sesuai bidang/jenis mitra (gunakan kategori eksisting bila cocok, atau tambahkan sub-kategori singkat yang tepat).
        - `kodepos`: opsional / dapat diabaikan (tidak perlu dicatat sebagai data kurang bila tidak tersedia).
@@ -72,7 +72,7 @@ Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokume
      - **`T_person` & `M_afiliasi_person`:**
        - **PIC Mitra (`ref_pic_mitra`):** field wajib hanya **`nama`**, **`jabatan`**, dan **`telepon`** (`email` dan `alamat` opsional).
        - **Penandatangan Mitra (`ref_penandatangan_mitra`):** field wajib hanya **`nama`** dan **`jabatan`** (`email`, `telepon`, dan `alamat` opsional).
-     - **Notion `Data Mitra Lengkap`:** hanya mengacu pada kelengkapan data mitra (`T_mitra`) dan kontak/penandatangan mitra sesuai standar di atas — **data MoU atau dokumen perjanjian (`T_dokumen_kerjasama`, `M_ruang_lingkup`, dll.) TIDAK termasuk dalam syarat centang `Data Mitra Lengkap` di Notion.**
+     - **Subtask `Data Mitra Lengkap` (Google Tasks `Drafting Dokumen`):** hanya mengacu pada kelengkapan data mitra (`T_mitra`) dan kontak/penandatangan mitra sesuai standar di atas — **data MoU atau dokumen perjanjian (`T_dokumen_kerjasama`, `M_ruang_lingkup`, dll.) TIDAK termasuk dalam syarat centang `Data Mitra Lengkap`.**
    - **Lokasi `link_pengajuan_kerjasama`:** Tautan dokumen pengajuan kerja sama (SPKSe / surat permohonan) wajib diisikan pada `T_pengajuan_kerjasama.link_pengajuan_kerjasama`, **bukan** pada `T_kegiatan` (kolom lama di Google Sheets `T_kegiatan` sudah *deprecated* dan tidak disinkronkan ke Firestore).
 7. **Tulis File Staging Markdown (`staging/<slug>.md`):**
    - Tulis draf ekstraksi ke `staging/<slug>.md` dengan format standar `staging.py` (bagian `## Peringatan & Catatan Reviu`, dan tabel `## <TABLE_NAME>` berkolom pertama `_action` bernilai `REUSE`, `INSERT`, atau `UPDATE`).
@@ -91,6 +91,6 @@ Alur standar setiap kali pengguna meminta ekstraksi data kerja sama (dari dokume
      - Jika file PDF sumber pada **Opsi 1** berasal dari folder antrean `Dok Belum di Input` (`1F1xB-F8qIIgIzodJRBI_NpZYIvOZyMqn`), pindahkan file PDF tersebut dari `Dok Belum di Input` ke subfolder kategori yang sesuai di `2026/Scans` (`1. MoU`, `2. PKS`, `3. PSM`, `4. IA`, atau `5. Perjanjian Kerja`; atau `2025/Scans` bila dokumen tahun 2025) — File ID dan `link_dokumen` di database tetap sama.
      - Hapus file `staging/<slug>.md` serta file unduhan sementara terkait di `staging/downloads/` (jika ada) agar tidak menumpuk. File sumber asli milik pengguna di luar repo (mis. di `Documents` atau `My Drive`) **tidak** boleh dihapus.
      - **Pemutakhiran `staging/missing_data_tracker.md`:** Untuk Opsi 1 yang menutup/melengkapi pengajuan dari tracker, hapus item yang sudah lengkap dari `staging/missing_data_tracker.md`; jika seluruh item di `staging/missing_data_tracker.md` sudah lengkap, tawarkan kepada pengguna untuk menghapus file tracker tersebut. Untuk Opsi 2, pertahankan entri di `staging/missing_data_tracker.md` (jangan dihapus saat pembersihan file staging pengajuan).
-   - **Sinkronisasi Notion pasca-sync:** Setelah `staging apply` selesai dan berhasil tanpa error, perbarui DB Notion `Dokumen Kerja Sama` (`collection://33dafa17-6e51-8045-810e-000b7c60a715`):
-     - **Opsi 1:** Cari task mitra terkait di Notion DB `Dokumen Kerja Sama`, lalu centang `KSP App = "__YES__"` (serta `SPKSe`, `Scan`, `Lap. Kegiatan`, atau `Data Mitra Lengkap` bila sudah terpenuhi dan masih `__NO__`).
-     - **Opsi 2 (Pengajuan baru):** Cek apakah task mitra sudah ada di Notion DB `Dokumen Kerja Sama`; jika sudah ada, perbarui propertinya (`SPKSe = "__YES__"`, `Status = "In progress"`, `Jenis`, `Kegiatan`, `PIC Polnep`), dan jika belum ada, buat entri task baru di DB tersebut. (Jika hasil pencarian ambigu atau tidak ditemukan saat update, laporkan ke pengguna sebelum mengubah/membuat entri.)
+   - **Sinkronisasi Google Tasks pasca-sync:** Setelah `staging apply` selesai dan berhasil tanpa error, perbarui Google Tasks list `Drafting Dokumen` (`.venv\Scripts\python.exe -m data_kerjasama.cli tasks list "Drafting Dokumen" --all`):
+     - **Opsi 1:** Cari task mitra terkait di `Drafting Dokumen`, lalu tandai subtask selesai via `tasks done "Drafting Dokumen" <subtask_id>` untuk `Database (KSP App)` (serta `Surat Permohonan Kerja Sama (SPKSe)`, `Scan Dokumen`, `Laporan Kegiatan`, atau `Data Mitra Lengkap` bila sudah terpenuhi dan masih `[ ]`).
+     - **Opsi 2 (Pengajuan baru):** Cek apakah task mitra sudah ada di `Drafting Dokumen`; jika sudah ada, perbarui metadata di `notes` (`Status: In progress`, `Kegiatan`, `PIC Polnep`) dan tandai subtask `Surat Permohonan Kerja Sama (SPKSe)` selesai. Jika belum ada, buat task baru lengkap dengan 13 subtask standar via `tasks add "Drafting Dokumen" "<[Jenis] Nama Mitra>" --with-checklist --notes "..."`. (Jika hasil pencarian ambigu atau tidak ditemukan saat update, laporkan ke pengguna sebelum mengubah/membuat entri.)
