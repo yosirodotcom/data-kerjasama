@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import re
-import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Sequence
+import sys
 
 from data_kerjasama.calendar_client import (
     CALENDAR_PEJABAT_OFF_DUTY,
@@ -29,6 +30,7 @@ from data_kerjasama.config import (
     STAGING_DIR,
 )
 from data_kerjasama.dates import format_date_id
+from data_kerjasama.config import DATA_DIR
 from data_kerjasama.drive_client import DriveClient, parse_file_id
 from data_kerjasama.firestore_sync import push_all_tables
 from data_kerjasama.laporkerma_bot import LaporKermaBot
@@ -39,7 +41,22 @@ from data_kerjasama.laporkerma_data import (
 )
 from data_kerjasama.spkse_comments import sync_spkse_comments_to_tasks
 from data_kerjasama.staging import apply_staging, validate_staging
-from data_kerjasama.tasks_client import TasksClient, build_drafting_notes
+from data_kerjasama.tasks_client import (
+    TASK_LIST_DRAFTING,
+    TasksClient,
+    build_drafting_notes,
+    replace_wa_checklist_in_notes,
+)
+from data_kerjasama.timeline import (
+    build_firestore_timeline,
+    init_timeline,
+    load_timelines,
+    pull_gtasks_dates_to_timelines,
+    render_wa_checklist_from_timeline,
+    save_timelines,
+    sync_timeline_to_gtasks,
+    update_timeline_step,
+)
 from data_kerjasama.trace import trace_entity
 from data_kerjasama.tsv_sync import pull_all_tables
 
@@ -367,6 +384,12 @@ def _build_parser() -> argparse.ArgumentParser:
     t_add.add_argument("--inisiasi", default="", help="Initiator ('Mitra' or Polnep unit).")
     t_add.add_argument("--pic-polnep", dest="pic_polnep", default="", help="PIC Polnep name.")
     t_add.add_argument("--pic-mitra", dest="pic_mitra", default="", help="PIC Mitra name.")
+    t_add.add_argument(
+        "--ref-pengajuan",
+        dest="ref_pengajuan",
+        default="",
+        help="Optional T_pengajuan_kerjasama ID to link this task.",
+    )
 
     t_update = tasks_sub.add_parser("update", help="Update fields on a task.")
     t_update.add_argument("list_name", help="Task List title.")
@@ -402,6 +425,48 @@ def _build_parser() -> argparse.ArgumentParser:
         default=2026,
         help="Minimum SPKSe year folder to scan (default: 2026).",
     )
+
+    tl_parser = subparsers.add_parser(
+        "timeline",
+        help="Manage 8-step (PKS) / 7-step (non-PKS) pengajuan timelines and sync to Firestore.",
+    )
+    tl_sub = tl_parser.add_subparsers(dest="timeline_command", required=True)
+
+    tl_init = tl_sub.add_parser("init", help="Initialize a timeline entry in timelines.json.")
+    tl_init.add_argument("pengajuan_id", help="T_pengajuan_kerjasama ID.")
+    tl_init.add_argument("--jenis", help="Document type (auto-read from T_pengajuan_kerjasama.tsv if omitted).")
+    tl_init.add_argument("--task-id", dest="task_id", help="Linked Google Tasks task ID.")
+    tl_init.add_argument("--start", help="Optional initial tanggal_mulai for step 1 (YYYY-MM-DD).")
+    tl_init.add_argument("--data-dir", help="Local directory containing TSV files and timelines.json.")
+
+    tl_set = tl_sub.add_parser("set", help="Update dates, pelaksana, or skip flag of a timeline step.")
+    tl_set.add_argument("pengajuan_id", help="T_pengajuan_kerjasama ID.")
+    tl_set.add_argument("step", help="Step number (1..8) or step code (e.g. spkse, diskusi_reviu).")
+    tl_set.add_argument("--start", help="tanggal_mulai (YYYY-MM-DD; pass empty string to clear).")
+    tl_set.add_argument("--end", help="tanggal_selesai (YYYY-MM-DD; pass empty string to clear).")
+    tl_set.add_argument("--pelaksana", help="Actor name (e.g. 'PIC' or 'Unit Kerja Sama').")
+    skip_group = tl_set.add_mutually_exclusive_group()
+    skip_group.add_argument("--skip", action="store_true", help="Mark this step as not needed (skipped).")
+    skip_group.add_argument("--unskip", action="store_true", help="Restore a skipped step.")
+    tl_set.add_argument("--no-chain", action="store_true", help="Do not auto-fill Step 2 start date when Step 1 finishes.")
+    tl_set.add_argument("--sync", action="store_true", help="Also update linked Google Task WA block and push to Firestore.")
+    tl_set.add_argument("--data-dir", help="Local directory containing TSV files and timelines.json.")
+
+    tl_show = tl_sub.add_parser("show", help="Display a pengajuan timeline table (and optional WA checklist).")
+    tl_show.add_argument("pengajuan_id", help="T_pengajuan_kerjasama ID.")
+    tl_show.add_argument("--wa", action="store_true", help="Print WA-copyable checklist block.")
+    tl_show.add_argument("--data-dir", help="Local directory containing TSV files and timelines.json.")
+
+    tl_link = tl_sub.add_parser("link", help="Link a timeline entry to a Google Tasks Drafting Dokumen task.")
+    tl_link.add_argument("pengajuan_id", help="T_pengajuan_kerjasama ID.")
+    tl_link.add_argument("google_task_id", help="Google Tasks parent task ID.")
+    tl_link.add_argument("--data-dir", help="Local directory containing TSV files and timelines.json.")
+
+    tl_sync = tl_sub.add_parser("sync", help="Sync timelines with Google Tasks and push T_pengajuan_kerjasama to Firestore.")
+    tl_sync.add_argument("--from-gtasks", action="store_true", help="Backfill empty dates from completed Google Tasks subtasks.")
+    tl_sync.add_argument("--to-gtasks", action="store_true", help="Update WA checklist block in linked Google Tasks notes.")
+    tl_sync.add_argument("--force", action="store_true", help="Force push all T_pengajuan_kerjasama rows to Firestore.")
+    tl_sync.add_argument("--data-dir", help="Local directory containing TSV files and timelines.json.")
 
     cal_parser = subparsers.add_parser("calendar", help="Google Calendar operations.")
     cal_sub = cal_parser.add_subparsers(dest="calendar_command", required=True)
@@ -990,6 +1055,7 @@ def _handle_tasks(args: argparse.Namespace) -> None:
                 inisiasi=args.inisiasi,
                 pic_polnep=args.pic_polnep,
                 pic_mitra=args.pic_mitra,
+                ref_pengajuan=args.ref_pengajuan,
             )
         created = client.add_task(
             tl["id"],
@@ -1121,6 +1187,192 @@ def _handle_calendar(args: argparse.Namespace) -> None:
         print(f"Deleted event {args.event_id} from '{cal['summary']}'.")
 
 
+def _lookup_pengajuan_row(
+    pengajuan_id: str, data_dir: Path | None = None
+) -> dict[str, str] | None:
+    tsv_path = (data_dir or DATA_DIR) / "T_pengajuan_kerjasama.tsv"
+    if not tsv_path.exists():
+        return None
+    target = pengajuan_id.strip()
+    with tsv_path.open("r", encoding="utf-8", newline="") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        for row in reader:
+            if (row.get("id") or "").strip() == target:
+                return row
+    return None
+
+
+def _print_timeline_summary(
+    pengajuan_id: str,
+    entry: dict[str, Any],
+    tanggal_pengajuan: str | None = None,
+    show_wa: bool = False,
+) -> None:
+    payload = build_firestore_timeline(entry, tanggal_pengajuan=tanggal_pengajuan)
+    start_disp = format_date_id(payload["tanggal_mulai"]) or "-"
+    end_disp = format_date_id(payload["tanggal_selesai"]) or "-"
+    total_hari = payload["total_hari"]
+    hari_disp = f"{total_hari} hari" if total_hari is not None else "-"
+    print(
+        f"=== Timeline {pengajuan_id} ({entry.get('jenis_dokumen', 'PKS')}) ==="
+    )
+    print(
+        f"Mulai: {start_disp} | Selesai: {end_disp} | Total: {hari_disp} | "
+        f"Progres: {payload['completed_steps']}/{payload['total_steps']} | "
+        f"Posisi: {payload['posisi_saat_ini'] or '-'}"
+    )
+    if entry.get("google_task_id"):
+        print(f"Google Task ID: {entry['google_task_id']}")
+    print()
+    for step in payload["steps"]:
+        s_start = format_date_id(step["tanggal_mulai"]) or "-"
+        s_end = format_date_id(step["tanggal_selesai"]) or "-"
+        s_days = f"{step['running_days']} hr" if step["running_days"] is not None else "-"
+        print(
+            f"{step['order']}. [{step['status']:<11}] {step['label']} "
+            f"| {step['pelaksana']} | {s_start} -> {s_end} ({s_days})"
+        )
+    if show_wa:
+        print("\n" + render_wa_checklist_from_timeline(payload))
+
+
+def _handle_timeline(args: argparse.Namespace) -> None:
+    data_dir = Path(args.data_dir) if args.data_dir else None
+    cmd = args.timeline_command
+    if cmd == "init":
+        row = _lookup_pengajuan_row(args.pengajuan_id, data_dir=data_dir)
+        jenis = args.jenis or (row.get("jenis_dokumen") if row else None) or "PKS"
+        start = args.start or (row.get("tanggal_pengajuan") if row else None) or None
+        entry = init_timeline(
+            args.pengajuan_id,
+            jenis_dokumen=jenis,
+            tanggal_pengajuan=start,
+            google_task_id=args.task_id,
+            data_dir=data_dir,
+        )
+        _print_timeline_summary(
+            args.pengajuan_id,
+            entry,
+            tanggal_pengajuan=(row.get("tanggal_pengajuan") if row else None),
+        )
+    elif cmd == "set":
+        skipped_val: bool | None = None
+        if args.skip:
+            skipped_val = True
+        elif args.unskip:
+            skipped_val = False
+        try:
+            entry, warnings = update_timeline_step(
+                args.pengajuan_id,
+                args.step,
+                tanggal_mulai=args.start,
+                tanggal_selesai=args.end,
+                pelaksana=args.pelaksana,
+                skipped=skipped_val,
+                auto_chain=not args.no_chain,
+                data_dir=data_dir,
+            )
+        except (KeyError, ValueError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            sys.exit(1)
+
+        row = _lookup_pengajuan_row(args.pengajuan_id, data_dir=data_dir)
+        _print_timeline_summary(
+            args.pengajuan_id,
+            entry,
+            tanggal_pengajuan=(row.get("tanggal_pengajuan") if row else None),
+        )
+        if warnings:
+            print("\n[KONFIRMASI / STEP TERLEWAT]")
+            for w in warnings:
+                print(f"- {w}")
+        if args.sync:
+            if entry.get("google_task_id"):
+                synced_gt = sync_timeline_to_gtasks(args.pengajuan_id, data_dir=data_dir)
+                if synced_gt:
+                    print("\nGoogle Tasks WA checklist updated.")
+            push_results = push_all_tables(
+                data_dir=data_dir, tables=("T_pengajuan_kerjasama",)
+            )
+            _print_push_summary(push_results)
+    elif cmd == "show":
+        timelines = load_timelines(data_dir)
+        entry = timelines.get(args.pengajuan_id)
+        if not entry:
+            print(
+                f"Timeline not found for pengajuan '{args.pengajuan_id}'.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        row = _lookup_pengajuan_row(args.pengajuan_id, data_dir=data_dir)
+        _print_timeline_summary(
+            args.pengajuan_id,
+            entry,
+            tanggal_pengajuan=(row.get("tanggal_pengajuan") if row else None),
+            show_wa=args.wa,
+        )
+    elif cmd == "link":
+        timelines = load_timelines(data_dir)
+        if args.pengajuan_id not in timelines:
+            row = _lookup_pengajuan_row(args.pengajuan_id, data_dir=data_dir)
+            jenis = (row.get("jenis_dokumen") if row else None) or "PKS"
+            start = (row.get("tanggal_pengajuan") if row else None) or None
+            init_timeline(
+                args.pengajuan_id,
+                jenis_dokumen=jenis,
+                tanggal_pengajuan=start,
+                google_task_id=args.google_task_id,
+                data_dir=data_dir,
+            )
+            timelines = load_timelines(data_dir)
+        else:
+            timelines[args.pengajuan_id]["google_task_id"] = args.google_task_id.strip()
+            timelines[args.pengajuan_id]["updated_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+            save_timelines(timelines, data_dir)
+
+        client = TasksClient()
+        tl = client.get_tasklist_by_title(TASK_LIST_DRAFTING)
+        if not tl:
+            print(f"Task list not found: {TASK_LIST_DRAFTING}", file=sys.stderr)
+            sys.exit(1)
+        current = (
+            client._service.tasks()
+            .get(tasklist=tl["id"], task=args.google_task_id)
+            .execute()
+        )
+        wa_block = render_wa_checklist_from_timeline(timelines[args.pengajuan_id])
+        new_notes = replace_wa_checklist_in_notes(
+            current.get("notes") or "",
+            wa_block,
+            ref_pengajuan=args.pengajuan_id,
+        )
+        client.update_task(tl["id"], args.google_task_id, notes=new_notes)
+        print(
+            f"Linked pengajuan '{args.pengajuan_id}' <-> Google Task '{args.google_task_id}' (notes updated)."
+        )
+    elif cmd == "sync":
+        if args.from_gtasks:
+            res = pull_gtasks_dates_to_timelines(data_dir=data_dir)
+            print(
+                f"Google Tasks -> timelines.json: {res['matched_tasks']} matched, "
+                f"{len(res['updated_steps'])} step date(s) filled, "
+                f"{len(res['updated_links'])} link(s) added."
+            )
+        if args.to_gtasks:
+            timelines = load_timelines(data_dir)
+            pushed_gt = 0
+            for pid in timelines:
+                if sync_timeline_to_gtasks(pid, data_dir=data_dir):
+                    pushed_gt += 1
+            print(f"timelines.json -> Google Tasks: {pushed_gt} task(s) updated.")
+        push_results = push_all_tables(
+            data_dir=data_dir,
+            tables=("T_pengajuan_kerjasama",),
+            force=args.force,
+        )
+        _print_push_summary(push_results)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Parse CLI arguments and dispatch commands."""
     parser = _build_parser()
@@ -1168,6 +1420,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         _handle_laporkerma(args)
     elif args.command == "tasks":
         _handle_tasks(args)
+    elif args.command == "timeline":
+        _handle_timeline(args)
     elif args.command == "calendar":
         _handle_calendar(args)
 

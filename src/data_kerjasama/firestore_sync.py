@@ -15,6 +15,7 @@ from data_kerjasama.config import DATA_DIR, DRIVE_T_MITRA_IMAGES_FOLDER_ID
 from data_kerjasama.drive_client import DriveClient, parse_file_id
 from data_kerjasama.firebase_client import batch_sync_collection, get_firestore_client
 from data_kerjasama.schema import BOOL_COLUMNS, FLOAT_COLUMNS, INT_COLUMNS, SCHEMA_COLUMNS, TABLES
+from data_kerjasama.timeline import build_firestore_timeline, load_timelines
 
 _FIRESTORE_STATE_FILENAME = ".firestore_sync_state.json"
 _MITRA_LOGO_PREFIX = "T_mitra_Images/"
@@ -164,6 +165,11 @@ def push_all_tables(
         else {}
     )
     kegiatan_media_cache: dict[str, list[dict[str, str]]] = {}
+    timelines = (
+        load_timelines(target_dir)
+        if "T_pengajuan_kerjasama" in selected_tables
+        else {}
+    )
 
     summaries: list[dict[str, Any]] = []
     for table_name in selected_tables:
@@ -186,6 +192,14 @@ def push_all_tables(
                 continue
 
             doc = _row_to_document(table_name, row)
+            if table_name == "T_pengajuan_kerjasama":
+                if doc_id in timelines:
+                    doc["timeline"] = build_firestore_timeline(
+                        timelines[doc_id],
+                        tanggal_pengajuan=doc.get("tanggal_pengajuan"),
+                    )
+                else:
+                    doc["timeline"] = None
             if table_name == "T_mitra":
                 doc["logo"] = _resolve_mitra_logo(doc.get("logo"), mitra_logo_map)
             if table_name == "T_kegiatan" and drive_client is not None:
